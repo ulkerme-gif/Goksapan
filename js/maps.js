@@ -1,6 +1,7 @@
-// maps.js — beş bölümün arazisi, renkleri, ışığı ve yerleşimi
+// maps.js — doğa bölümleri ve Neon Şehir: arazi, renkler, ışık ve yerleşim. Gerçek şehirler cities.js içinde.
 import { THREE, noise, fbm, ridge, sstep, lerp, clamp, rng } from './core.js';
-import { LENGTH } from './flight.js';
+import { STAGES, LENGTH } from './flight.js';
+import { CITIES } from './cities.js';
 
 const dir = (az, el) => { const a = az * Math.PI / 180, e = el * Math.PI / 180; return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); };
 const abs = Math.abs, sin = Math.sin;
@@ -15,9 +16,9 @@ function shape(m, x, d, h) {
   return w > 0 ? lerp(h, m.runY, w) : h;
 }
 
-export const MAPS = [
+const DEFS = [
   {
-    name: 'Yeşil Vadi', when: 'Sabah', H0: 34, runY: 7, ceil: 165, half: 170, drag: 1, dense: 170, cell: 8,
+    id: 'vadi', name: 'Yeşil Vadi', when: 'Sabah', runY: 7, autumn: 1, extra: ['turbT', 'turbR'], rock: 0x8d8a80, dust: [0.62, 0.52, 0.36], dense: 170, cell: 8,
     sun: dir(52, 31), sunCol: 0xfff0d2, sunI: 3.7, sky: 0xbfdcff, gnd: 0x6b7a3a, hemiI: 1.25, envI: 0.8,
     fog: 0xb9d3ea, fogDen: 0.00052, fogH: 0.0035, fogSun: 0xffe6b8,
     zen: 0x1f5fb8, mid: 0x6fb0ea, hor: 0xcfe3f2, cloud: 0.52, cloudLit: 0xffffff, cloudDark: 0x9fb4cf, stars: 0, aurora: 0, sunSize: 1, puff: 26,
@@ -70,7 +71,7 @@ export const MAPS = [
       bump=(vec3(n3.g,0.,n4.g)-.5)*(.22*near+.5*rk);`,
   },
   {
-    name: 'Turkuaz Adalar', when: 'Öğle', H0: 44, runY: 5, ceil: 185, half: 190, drag: 1.18, dense: 200, cell: 8,
+    id: 'ada', name: 'Turkuaz Adalar', when: 'Öğle', runY: 5, extra: ['arch'], rock: 0x8f897c, dust: [0.95, 0.88, 0.7], dense: 200, cell: 8,
     sun: dir(-58, 46), sunCol: 0xfff6e2, sunI: 4.0, sky: 0xa8e0ff, gnd: 0x7fc7b4, hemiI: 1.35, envI: 0.9,
     fog: 0xaedcee, fogDen: 0.00046, fogH: 0.003, fogSun: 0xfff3d0,
     zen: 0x0e57b5, mid: 0x4fb2ee, hor: 0xc4e9f3, cloud: 0.44, cloudLit: 0xffffff, cloudDark: 0xa9c6dd, stars: 0, aurora: 0, sunSize: 1, puff: 22,
@@ -107,7 +108,7 @@ export const MAPS = [
       bump=(vec3(n3.g,0.,n4.g)-.5)*(.2*near+.5*rk);`,
   },
   {
-    name: 'Kızıl Kanyon', when: 'Gün batımı', H0: 66, runY: 9, ceil: 215, half: 150, drag: 1.35, dense: 330, cell: 11,
+    id: 'kanyon', name: 'Kızıl Kanyon', when: 'Gün batımı', runY: 9, extra: ['arch'], rock: 0xa75a36, dust: [0.85, 0.52, 0.32], wlit: 0.8, dense: 330, cell: 11,
     sun: dir(38, 14), sunCol: 0xffc592, sunI: 3.9, sky: 0xd9a8b4, gnd: 0x8a5240, hemiI: 1.35, envI: 0.9,
     fog: 0xdfa68f, fogDen: 0.00046, fogH: 0.0028, fogSun: 0xffc37a,
     zen: 0x35478f, mid: 0xd98a7a, hor: 0xffc58a, cloud: 0.55, cloudLit: 0xffc491, cloudDark: 0x8d5f82, stars: 0.15, aurora: 0, sunSize: 1.7, puff: 12,
@@ -142,21 +143,21 @@ export const MAPS = [
       bump=vec3(n3.g-.5,(s1-.5)*.7*rk,n4.g-.5)*(.25*near+.45*rk);`,
   },
   {
-    name: 'Buzul Geçidi', when: 'Kutup şafağı', H0: 78, runY: 8, ceil: 245, half: 170, drag: 1.5, dense: 200, cell: 9,
+    id: 'buzul', name: 'Buzul Geçidi', when: 'Kutup şafağı', runY: 8, extra: ['turbT', 'turbR'], rock: 0x5a616e, dust: [1, 1, 1], dense: 200, cell: 9,
     sun: dir(-34, 13), sunCol: 0xffc9ae, sunI: 3.3, sky: 0x8fb2ea, gnd: 0x7f93c4, hemiI: 1.55, envI: 1,
     fog: 0x9fb3dc, fogDen: 0.00048, fogH: 0.003, fogSun: 0xffc4a6,
     zen: 0x0d1c4e, mid: 0x4a63ad, hor: 0xe9b7b4, cloud: 0.36, cloudLit: 0xffd3c4, cloudDark: 0x5b6aa6, stars: 0.8, aurora: 1, sunSize: 1.3, puff: 14,
     water: { deep: 0x1b5a86, shal: 0x8fd0e4, foam: 0, ref: 0.55, ice: 1 },
     height(x, d) {
-      const cx = 110 * sin(d * 0.0016 + 2) + 40 * sin(d * 0.0045), ax = abs(x - cx);
-      let h = 9 + fbm(x * 0.0045 + 7, d * 0.0045, 4) * 38;
+      const cx = 80 * sin(d * 0.0016 + 2) + 28 * sin(d * 0.0045), ax = abs(x - cx);
+      let h = 7 + fbm(x * 0.0045 + 7, d * 0.0045, 4) * 28;
       h += ridge(x * 0.0021 + 11, d * 0.0021, 5) * 430 * sstep(170, 760, ax) + sstep(140, 420, ax) * 34;
       return Math.max(h, -4);
     },
     aux(x, d, h) { return [sstep(-0.05, 0.14, fbm(x * 0.0058 + 30, d * 0.0058, 3)) * sstep(2, 5, h) * (1 - sstep(95, 140, h)), 0]; },
     kinds: { pine: 170, rock: 34, cabin: 7, berg: 8 },
     place(c, R) {
-      for (let i = 0; i < 260; i++) { const x = (R() * 2 - 1) * (R() < 0.62 ? 340 : 850), d = c.d0 + R() * c.len, h = c.H(x, d); if (h < 1.5 || h > 140) continue; const [f] = this.aux(x, d, h); if (R() > f * 0.95 + 0.06 || c.busy(x, d)) continue; c.tree('pine', x, h, d, 0.8 + R() * 0.8, R); }
+      for (let i = 0; i < 260; i++) { const x = (R() * 2 - 1) * (R() < 0.62 ? 340 : 850), d = c.d0 + R() * c.len, h = c.H(x, d); if (h < 1.5 || h > 140) continue; const [f] = this.aux(x, d, h); if (R() > (f * 0.95 + 0.06) * (abs(x) < 100 ? 0.5 : 1) || c.busy(x, d)) continue; c.tree('pine', x, h, d, 0.8 + R() * 0.8, R); }
       for (let i = 0; i < 26; i++) { const x = (R() * 2 - 1) * 420, d = c.d0 + R() * c.len, h = c.H(x, d); if (h > 0 && !c.busy(x, d)) c.put('rock', x, h - 0.6, d, 0.6 + R() * 2.4, R() * 6, 0.8 + R() * 0.3); }
       for (let i = 0; i < 7; i++) { const x = (R() * 2 - 1) * 230, d = c.d0 + R() * c.len, h = c.H(x, d); if (h > 2 && h < 40 && R() < 0.35 && c.slope(x, d) < 0.25 && !c.busy(x, d)) { c.put('cabin', x, h - 0.5, d, 1 + R() * 0.3, R() * 6, 1); c.cyl(x, d, 6.5, h, h + 10); } }
       if (c.d0 > 260) for (let i = 0; i < 5; i++) { const x = (R() * 2 - 1) * 260, d = c.d0 + R() * c.len, h = c.H(x, d); if (h < -1) { const s = 0.7 + R(); c.put('berg', x, -1.5, d, s, R() * 6, 1); c.cyl(x, d, 7 * s, -2, 25 * s); } }
@@ -172,7 +173,7 @@ export const MAPS = [
       bump=(vec3(n3.g,0.,n4.g)-.5)*(.14*near+.55*rk); bump+=vec3(n2.r-.5,0.,n2.a-.5)*.16;`,
   },
   {
-    name: 'Neon Şehir', when: 'Gece', H0: 84, runY: 6, ceil: 275, half: 170, drag: 1.62, dense: 200, cell: 16, night: 1,
+    id: 'neon', name: 'Neon Şehir', when: 'Gece', runY: 6, dust: [0.5, 0.5, 0.6], dense: 200, cell: 16, night: 1,
     sun: dir(-40, 30), sunCol: 0x9fb8ff, sunI: 1.15, sky: 0x4a4fa8, gnd: 0x7a3f78, hemiI: 1.05, envI: 1.1,
     fog: 0x2a2458, fogDen: 0.00058, fogH: 0.0048, fogSun: 0x6a5cc0,
     zen: 0x060818, mid: 0x1c1a4e, hor: 0x7a3a86, cloud: 0.45, cloudLit: 0x8a68c0, cloudDark: 0x231f4c, stars: 1, aurora: 0, sunSize: 0.8, moon: 1, puff: 10,
@@ -212,4 +213,5 @@ export const MAPS = [
       emis+=mix(vec3(1.,.62,.28),vec3(.6,.8,1.),h21(g+3.))*lt*smoothstep(.16,.02,dot(gf,gf))*3.; bump=(vec3(n3.g,0.,n3.r)-.5)*.1;`,
   },
 ];
-MAPS.forEach((m, i) => { m.i = i; m.H = (x, d) => shape(m, x, d, m.height(x, d)); });
+/* Sıra ve sayılar flight.js içindeki STAGES tablosundan gelir */
+export const MAPS = STAGES.map((st, i) => { const { len, ...n } = st; const m = { ...[...DEFS, ...CITIES].find((q) => q.id === st.id), ...n, len, i }; if (m.init) m.init(rng(i * 97 + 11)); m.H = (x, d) => shape(m, x, d, m.height(x, d)); return m; });

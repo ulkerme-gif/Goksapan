@@ -1,6 +1,7 @@
 // world.js — arazi parçaları (chunk), su, bitki örtüsü yerleşimi, çarpışma ve bitiş pisti
 import { THREE, U, fx, rng, clamp, lerp, sstep, tint, merge, box, cyl, canvasTex } from './core.js';
 import { kind, matSolid } from './props.js';
+import { matCity } from './city.js';
 import { LENGTH } from './flight.js';
 
 const LEN = 240, ROWS = 20, AHEAD = 14, BEHIND = 2, EDGE = 2500;
@@ -15,29 +16,31 @@ function terrainMat(m) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aux; varying vec2 vAux; varying vec3 vW; varying vec3 vNw;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n vAux=aux; vW=(modelMatrix*vec4(position,1.)).xyz; vNw=normal;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vAux; varying vec3 vW; varying vec3 vNw; uniform sampler2D tN; uniform float uTime; vec3 bump; vec3 emis;
+      varying vec2 vAux; varying vec3 vW; varying vec3 vNw; uniform sampler2D tN; uniform float uTime, uCloud, uLit; vec3 bump; vec3 emis;
       float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+      ${m.glsl || ''}
       vec3 albedo(vec3 p, vec3 n, vec2 a, float dist){ float near=1.-smoothstep(60.,420.,dist), near2=1.-smoothstep(120.,620.,dist); float sl=1.-n.y; bump=vec3(0.); emis=vec3(0.);
         ${m.albedo}
+        if(uCloud>.0){ float cs=smoothstep(.47,.66,texture2D(tN,(p.xz+uTime*vec2(5.,2.5))*.00062).r+.16*(texture2D(tN,(p.xz+uTime*vec2(6.,3.))*.0031).r-.5)); c*=1.-uCloud*cs; }
         return max(c,vec3(0.)); }`)
       .replace('#include <color_fragment>', 'diffuseColor.rgb=albedo(vW,normalize(vNw),vAux,length(vW-cameraPosition));')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal=normalize(normal+(viewMatrix*vec4(bump,0.)).xyz);')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=emis;');
-  }, 'terrain' + m.i);
+  }, 'terrain' + m.id);
 }
 
 function waterMat(m, lit) {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...U, deep: { value: new THREE.Color(m.water.deep) }, shal: { value: new THREE.Color(m.water.shal) }, foam: { value: m.water.foam }, refl: { value: m.water.ref }, ice: { value: m.water.ice || 0 }, sunC: { value: new THREE.Color(m.sunCol) }, lit: { value: lit }, night: { value: m.night || 0 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...U, deep: { value: new THREE.Color(m.water.deep) }, shal: { value: new THREE.Color(m.water.shal) }, foam: { value: m.water.foam }, refl: { value: m.water.ref }, ice: { value: m.water.ice || 0 }, sunC: { value: new THREE.Color(m.sunCol) }, lit: { value: lit }, night: { value: m.night || 0 }, calm: { value: m.water.calm ?? 1 } },
     vertexShader: `attribute float depth; varying float vD; varying vec3 vW; ${THREE.ShaderChunk.fog_pars_vertex}
       void main(){ vD=depth; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition; ${THREE.ShaderChunk.fog_vertex} }`,
-    fragmentShader: `varying float vD; varying vec3 vW; uniform sampler2D tN; uniform samplerCube tSky; uniform float uTime, foam, refl, ice, lit, night; uniform vec3 deep, shal, sunC; ${THREE.ShaderChunk.fog_pars_fragment}
+    fragmentShader: `varying float vD; varying vec3 vW; uniform sampler2D tN; uniform samplerCube tSky; uniform float uTime, foam, refl, ice, lit, night, calm; uniform vec3 deep, shal, sunC; ${THREE.ShaderChunk.fog_pars_fragment}
       void main(){ if(vD<-.6)discard; vec2 p=vW.xz; vec3 V=normalize(vFogW); float dist=length(vFogW);
         float t=uTime*(1.-ice); vec4 a=texture2D(tN,p*.011+t*vec2(.010,.006)), b=texture2D(tN,p*.037-t*vec2(.015,.010)), c=mix(vec4(.5),texture2D(tN,mat2(.8,.6,-.6,.8)*p*.067+t*vec2(.022,.017)),1.-.75*smoothstep(60.,420.,dist));
-        float k=mix(.34,.07,smoothstep(80.,1400.,dist))*(1.-ice*.75); vec3 N=normalize(vec3((a.r-b.r)+(c.r-.5)*.5,1./k,(a.a-b.a)+(c.a-.5)*.4)*vec3(1.,1.,1.)); 
-        vec3 R=reflect(V,N); R.y=abs(R.y); float fr=.03+.97*pow(1.-clamp(dot(-V,N),0.,1.),5.); fr*=refl;
-        vec3 sky=textureCube(tSky,R).rgb; sky=min(sky,vec3(5.));
+        float k=mix(.34,.07,smoothstep(80.,1400.,dist))*(1.-ice*.75)*calm; vec3 N=normalize(vec3((a.r-b.r)+(c.r-.5)*.5,1./k,(a.a-b.a)+(c.a-.5)*.4)*vec3(1.,1.,1.)); 
+        vec3 R=reflect(V,N); R.y=abs(R.y); float fr=.03+.97*pow(1.-clamp(dot(-V,normalize(mix(N,vec3(0.,1.,0.),calm<.99?.62:0.))),0.,1.),5.); fr*=refl;
+        if(calm<.99) R=normalize(vec3(R.x,max(R.y,.0)*.75+.16,R.z)); vec3 sky=textureCube(tSky,R,calm<.99?3.5:0.).rgb; sky=min(sky,vec3(5.));
         float dp=max(vD,0.); vec3 col=mix(shal,deep,1.-exp(-dp*.24))*lit*(.8+.4*a.r); 
         col+=shal*lit*.35*pow(max(0.,c.r-.35),2.)*(1.-ice);
         if(ice>.5){ float cr=smoothstep(.80,.93,b.a)+.6*smoothstep(.82,.95,c.a); vec3 sn=vec3(.78,.86,.96)*lit; col=mix(col,sn*1.1,clamp(cr*.5+smoothstep(.48,.62,a.r)*.75,0.,1.)); fr*=.55; }
@@ -69,7 +72,15 @@ class Chunk {
   }
   H(x, d) { return this.w.map.H(x, d); }
   slope(x, d) { const h = this.H(x, d); return Math.max(Math.abs(this.H(x + 5, d) - h), Math.abs(this.H(x, d + 5) - h)) / 5; }
-  busy(x, d, p = 0) { const L = LENGTH[this.w.map.i]; return (d > -90 && d < 135 && Math.abs(x) < 36 + p) || (d > L - 110 && d < L + 660 && Math.abs(x) < 66 + p); }
+  busy(x, d, p = 0) { const m = this.w.map, L = LENGTH[m.i]; if ((d > -90 && d < 135 && Math.abs(x) < 36 + p) || (d > L - 110 && d < L + 660 && Math.abs(x) < 66 + p)) return true; if (m.lm) for (const o of m.lm) if (Math.abs(d - o.d) < o.rd + p * 0.5 && Math.abs(x - o.x) < o.rx + p * 0.5) return true; return false; }
+  /* simge yapılar: listedeki yapıyı koyar, çarpışma kutularını ve içinden geçiş kapılarını ekler */
+  landmark(o) {
+    const h = o.y ?? this.H(o.x, o.d), s = o.s || 1; if (!this.put(o.k, o.x, h, o.d, s, o.rot || 0, this.w.kinds[o.k].mat === matCity ? [o.seed || 0.3, o.st ?? 5, o.tn ?? 0.2] : 1)) return;
+    const rc = Math.cos(o.rot || 0), rs = Math.sin(o.rot || 0), sw = Math.abs(rs) > 0.7;
+    for (let b of o.hit || []) { if (sw && b.hx) b = { ...b, hx: b.hd, hd: b.hx }; const bx = b.x || 0, bz = b.z || 0, x = o.x + (rc * bx + rs * bz) * s, d = o.d - (rc * bz - rs * bx) * s, y0 = h + (b.y0 ?? -50) * s, y1 = h + b.y1 * s;
+      if (b.r) this.cols.push({ t: 0, x, d, r: b.r * s, y0, y1, far: 45 + b.r * s }); else if (b.pyr) this.cols.push({ t: 6, x, d, w: b.pyr * s, y0: h, H: b.y1 * s, far: 20 + b.pyr * s }); else if (b.wheel) this.cols.push({ t: 7, x, d, y: h + b.y * s, r: b.wheel * s });
+      else if (b.gate) this.cols.push({ t: 5, x, d, hx: b.gate * s, y0, y1, msg: b.msg, done: 0 }); else this.cols.push({ t: 4, x, d, hx: b.hx * s, hd: b.hd * s, y0, y1, far: 20 + b.hd * s }); }
+  }
   cyl(x, d, r, y0, y1) { this.cols.push({ t: 0, x, d, r, y0, y1 }); }
   put(k, x, y, d, s, rot, col = 1, sy = s, sz = s) {
     const I = this.inst[k]; if (!I || I.n >= I.K.max) return false;
@@ -78,12 +89,14 @@ class Chunk {
     const q = I.hi.instanceColor.array, v = I.n * 3; if (Array.isArray(col)) { q[v] = col[0]; q[v + 1] = col[1]; q[v + 2] = col[2]; } else q[v] = q[v + 1] = q[v + 2] = col; I.n++; return true;
   }
   tree(k, x, h, d, s, R) {
-    const w = 0.82 + R() * 0.36, au = this.w.map.i === 0 && R() < 0.06; const col = au ? [2.0 * w, 1.05 * w, 0.8 * w] : [w * (0.9 + R() * 0.25), w, w * (0.85 + R() * 0.2)];
+    const w = 0.82 + R() * 0.36, au = this.w.map.autumn && R() < 0.06; const col = au ? [2.0 * w, 1.05 * w, 0.8 * w] : [w * (0.9 + R() * 0.25), w, w * (0.85 + R() * 0.2)];
     if (this.put(k, x, h - 0.4, d, s, R() * 6.28, col, s * (0.9 + R() * 0.25))) { const K = this.inst[k].K; if (Math.abs(x) < 320) this.cyl(x, d, K.r * s, h, h + K.h * s); }
   }
   turbine(x, d, R) { const h = this.H(x, d); if (h < 1.5 || this.busy(x, d) || this.slope(x, d) > 0.5) return; if (this.put('turbT', x, h - 1, d, 1, 0)) { this.put('turbR', x, h + 45.6, d - 3.4, 1, 0); this.cyl(x, d, 1.8, h, h + 47); this.cols.push({ t: 3, x, d: d - 3.4, y: h + 45.6 }); } }
   balloon(x, d, y, R) { if (this.busy(x, d, 12)) return; y = Math.max(y, this.H(x, d) + 30); const s = 0.9 + R() * 0.5, h = R(); if (this.put('balloon', x, y, d, s, R() * 6, h < 0.4 ? 1 : h < 0.7 ? [0.35, 0.75, 1.5] : [0.75, 1.3, 0.6])) this.cols.push({ t: 1, x, d, y: y + 5 * s, r: 9 * s }); }
   arch(x, d, r, R) { const h = this.H(x, d), s = r / 24; if (this.busy(x, d)) return; const y = Math.max(Math.min(h, 26), -2) - 3; if (this.put('arch', x, y, d, s, 0)) this.cols.push({ t: 2, x, d, y, R: 19 * s, r: 5.6 * s, done: 0 }); }
+  /* şehir binası: stil ve renkle; çatı payı çarpışmaya eklenir */
+  bld(k, x, y, d, w, h, l, rot, seed, st, tn) { if (!this.put(k, x, y, d, w, rot, [seed, st, tn], h, l)) return false; if (Math.abs(x) < 340) { const c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot)); this.cols.push({ t: 4, x, d, hx: (w * c + l * s) / 2, hd: (w * s + l * c) / 2, y1: y + h + (k === 'bMans' ? 5 : k === 'bHip' ? 2.4 : 1) }); } return true; }
   box(k, x, y, d, w, h, l, seed) { if (this.put(k, x, y, d, w, 0, [seed, 1, 1], h, l)) { const q = k === 'tower2' ? 0.56 : 1; this.cols.push({ t: 4, x, d, hx: w / 2, hd: l / 2, y1: y + h * q }); if (k === 'tower2') this.cols.push({ t: 4, x, d, hx: w * 0.37, hd: l * 0.37, y1: y + h * 0.85 }, { t: 4, x, d, hx: w * 0.22, hd: l * 0.22, y1: y + h }); if (h > 62) this.put('lamp', x, y + h, d, 1, 0); } }
   build(idx) {
     const w = this.w, m = w.map, X = w.cols, nx = X.length, nr = ROWS + 1, dz = LEN / ROWS, hh = this._h; this.idx = idx; this.d0 = idx * LEN; this.cols.length = 0;
@@ -99,13 +112,13 @@ class Chunk {
     this.mesh.position.z = this.water.position.z = -this.d0; this.water.visible = lo < 0.5;
     const s = new THREE.Sphere(new THREE.Vector3(0, (lo + hi) / 2, -LEN / 2), EDGE + 200); this.geo.boundingSphere = s; this.wgeo.boundingSphere = s;
     for (const k in this.inst) this.inst[k].n = 0;
-    m.place(this, rng(idx * 7919 + m.i * 104729 + 13));
+    m.place(this, rng(idx * 7919 + m.i * 104729 + 13)); if (m.lm) for (const o of m.lm) if (o.d >= this.d0 && o.d < this.d0 + LEN) this.landmark(o);
     const c = this.sph; c.center.set(0, 40, -(this.d0 + LEN / 2)); c.radius = 1000;
     for (const k in this.inst) { const I = this.inst[k], n = Math.ceil(I.n * (I.K.mat === matSolid || w.dens >= 1 || !I.K.r && !I.K.near ? 1 : w.dens)); I.vis = n; for (const M of [I.hi, I.lo]) if (M) { M.count = n; M.boundingSphere = c; } I.hi.instanceMatrix.needsUpdate = true; I.hi.instanceColor.needsUpdate = true; if (I.lo) { I.lo.instanceMatrix.needsUpdate = true; } }
   }
   lod(d) {
     const q = Math.max(this.d0 - d, d - this.d0 - LEN, 0), nearS = q < 160;
-    for (const k in this.inst) { const I = this.inst[k], on = I.vis > 0 && q < (I.K.near || 3000) * (this.w.dens < 1 ? 0.75 : 1), hiOn = !I.lo || q < this.w.lodD; I.hi.visible = on && hiOn; I.hi.castShadow = nearS; if (I.lo) I.lo.visible = on && !hiOn; }
+    for (const k in this.inst) { const I = this.inst[k], on = I.vis > 0 && q < (I.K.near || 3000) * (this.w.dens < 1 ? 0.75 : 1), hiOn = !I.lo || q < this.w.lodD * (I.K.lod || 1); I.hi.visible = on && hiOn; I.hi.castShadow = nearS; if (I.lo) I.lo.visible = on && !hiOn; }
   }
   dispose() { this.geo.dispose(); this.wgeo.dispose(); for (const k in this.inst) { this.inst[k].hi.dispose(); if (this.inst[k].lo) this.inst[k].lo.dispose(); } this.w.group.remove(this.group); }
 }
@@ -116,9 +129,10 @@ export class World {
     for (const c of this.chunks) c.dispose(); this.chunks = []; if (this.mat) { this.mat.dispose(); this.wmat.dispose(); } if (this.fin) { this.group.remove(this.fin); }
     this.map = map; this.cols = columns(map); const nx = this.cols.length, I = new Uint32Array((nx - 1) * ROWS * 6); let o = 0;
     for (let j = 0; j < ROWS; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, c = a + nx, e = c + 1; I.set((i + j) & 1 ? [a, b, c, b, e, c] : [a, b, e, a, e, c], o); o += 6; }
-    this.index = new THREE.BufferAttribute(I, 1); this.mat = terrainMat(map); this.wmat = waterMat(map, map.night ? 0.5 : map.i === 2 ? 0.8 : 1);
+    this.index = new THREE.BufferAttribute(I, 1); this.mat = terrainMat(map); this.wmat = waterMat(map, map.night ? 0.5 : map.wlit ?? 1);
     this.kinds = {}; for (const k in map.kinds) this.kinds[k] = { ...kind(k, map), max: k === 'lamp' ? 90 : map.kinds[k] * 1 + (kind(k, map).r ? 20 : 0) };
-    for (const k of ['balloon', ...(map.i === 0 || map.i === 3 ? ['turbT', 'turbR'] : []), ...(map.i === 1 || map.i === 2 ? ['arch'] : [])]) this.kinds[k] = { ...kind(k, map), max: 3 };
+    if (map.lm) { const per = {}; for (const o of map.lm) { const q = o.k + '|' + Math.floor(o.d / LEN); per[q] = (per[q] || 0) + 1; } for (const q in per) { const k = q.split('|')[0]; this.kinds[k] = { ...kind(k, map), max: Math.max(per[q], this.kinds[k] ? this.kinds[k].max : 0) }; } }
+    for (const k of ['balloon', ...(map.extra || [])]) this.kinds[k] = { ...kind(k, map), max: 3 };
     for (let i = 0; i < AHEAD + BEHIND + 1; i++) this.chunks.push(new Chunk(this));
     this.finish(); 
   }
@@ -137,12 +151,15 @@ export class World {
     for (const c of this.chunks) {
       if (Math.abs(c.idx - i) > 1) continue;
       for (const o of c.cols) {
-        const dd = d - o.d, dx = x - o.x; if (dd > 45 || dd < -45) continue;
+        const dd = d - o.d, dx = x - o.x; const far = o.far || 45; if (dd > far || dd < -far) continue;
         if (o.t === 0) { if (y > o.y0 - r && y < o.y1 + r * 0.4 && dx * dx + dd * dd < (o.r + r * 0.55) ** 2) return o; }
         else if (o.t === 1) { const dy = (y - o.y) * 0.85; if (dx * dx + dd * dd + dy * dy < (o.r + r * 0.4) ** 2) return o; }
-        else if (o.t === 2) { const dy = y - o.y, q = Math.hypot(dx, dy); if (dy > -4 && Math.hypot(q - o.R, dd) < o.r + r * 0.3) return o; if (!o.done && dd > 0 && dd < 12 && q < o.R) { o.done = 1; onArch && onArch(o); } }
+        else if (o.t === 2) { const dy = y - o.y, q = Math.hypot(dx, dy); if (dy > -4 && Math.hypot(q - o.R, dd) < o.r + r * 0.3) return o; if (onArch && !o.done && dd > 0 && dd < 12 && q < o.R) { o.done = 1; onArch(o); } /* altın yerleştirme denemeleri geçiş sayılmaz */ }
         else if (o.t === 3) { const dy = y - o.y; if (Math.abs(dd) < 1.6 && dx * dx + dy * dy < 400) { const a = Math.atan2(dy, dx) - (U.uTime.value * 1.5 + o.x) - Math.PI / 2, m = ((a % 2.0944) + 2.0944) % 2.0944; if (Math.min(m, 2.0944 - m) * Math.hypot(dx, dy) < 1.4 + r * 0.45) return o; } }
-        else if (Math.abs(dx) < o.hx + r * 0.6 && Math.abs(dd) < o.hd + r * 0.5 && y < o.y1 + r * 0.25) return o;
+        else if (o.t === 5) { if (onArch && !o.done && dd > 0 && dd < 14 && Math.abs(dx) < o.hx && y > o.y0 && y < o.y1) { o.done = 1; onArch(o); } }
+        else if (o.t === 6) { const w = o.w * (1 - (y - r * 0.4 - o.y0) / o.H); if (w > 0 && Math.max(Math.abs(dx), Math.abs(dd)) < w + r * 0.3) return o; }
+        else if (o.t === 7) { if (Math.abs(dd) < 6 && Math.hypot(dx, y - o.y) < o.r + 5 + r * 0.4) return o; }
+        else if (Math.abs(dx) < o.hx + r * 0.6 && Math.abs(dd) < o.hd + r * 0.5 && y < o.y1 + r * 0.25 && (o.y0 === undefined || y > o.y0 - r * 0.25)) return o;
       }
     }
     return null;

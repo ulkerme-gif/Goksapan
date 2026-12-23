@@ -7,13 +7,15 @@ import { Sky } from './sky.js';
 import { Pad, STYLES, styleOf } from './pad.js';
 import { makePlane } from './planes.js';
 import { Particles, Trail, SpeedLines, Course, Post } from './fx.js';
+import { Life } from './life.js';
+import * as S from './save.js';
 import * as snd from './audio.js';
 
 const $ = (i) => document.getElementById(i), ui = $('ui'), V3 = THREE.Vector3, Q = new URLSearchParams(location.search), TEST = Q.has('test');
-const KEY = 'goksapan_v1';
-let save = F.newSave();
-try { const j = JSON.parse(localStorage.getItem(KEY)); if (j && j.v === 1) save = { ...save, ...j, up: { ...save.up, ...j.up }, opt: { ...save.opt, ...j.opt } }; } catch (e) { /* kayıt yoksa yeni oyun */ }
-const store = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* gizli mod */ } };
+/* ?tier=21&m=2 gibi bir adres "deneme modu"dur: istenen uçak ve bölüm açılır, kayda dokunulmaz */
+const TRY = Q.has('tier') || Q.has('m'), LAST = MAPS.length - 1;
+let save = S.load() || S.newSave(), saveOk = true;
+const store = () => { if (!TRY) saveOk = S.store(save); return saveOk; };
 const nf = (n) => { n = Math.floor(n); return n < 1e5 ? n.toLocaleString('tr-TR') : n < 1e6 ? (n / 1e3).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' bin' : (n / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' mn'; };
 const n1 = (n) => n.toLocaleString('tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
@@ -23,7 +25,7 @@ const R = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: '
 R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.02; R.shadowMap.type = THREE.PCFShadowMap; R.info.autoReset = false;
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(58, 1, 0.5, 6500); scene.add(cam); scene.fog = new THREE.FogExp2(0xffffff, 0.0005);
 const sun = new THREE.DirectionalLight(0xffffff, 3), hemi = new THREE.HemisphereLight(0xffffff, 0x888888, 1); sun.castShadow = true; sun.shadow.bias = -0.0003; sun.shadow.normalBias = 0.18; scene.add(sun, sun.target, hemi);
-let world, sky, pad, course, parts, post, lines, trails = [], plane, P, map = MAPS[0], st = F.stats(save);
+let world, sky, pad, course, parts, post, lines, life, trails = [], plane, P, map = MAPS[0], st = F.stats(save);
 const flying = new V3(), tmp = new V3(), tmp2 = new V3();
 
 /* ---------- kalite ---------- */
@@ -42,10 +44,11 @@ function adapt(dt) { // kare hızına göre çözünürlüğü ayarla
 const nextFrame = () => new Promise((r) => (TEST ? setTimeout(r, 0) : requestAnimationFrame(() => setTimeout(r, 0))));
 async function prog(p, t) { $('lF').style.width = p * 100 + '%'; if (t) $('lT').textContent = t; await nextFrame(); }
 async function loadMap(i, base = 0) {
-  map = MAPS[i]; save.map = i; const S = (p) => base + (1 - base) * p; await prog(S(0.1), map.name + ' hazırlanıyor');
-  const k = sky.bake(map); await prog(S(0.4)); scene.background = k.bg; scene.environment = k.env; scene.environmentIntensity = map.envI; scene.backgroundRotation.set(0, 0, 0);
+  map = MAPS[i]; save.map = i; const pr = (p) => base + (1 - base) * p; await prog(pr(0.1), map.name + ' hazırlanıyor');
+  const k = sky.bake(map); await prog(pr(0.4)); scene.background = k.bg; scene.environment = k.env; scene.environmentIntensity = map.envI; scene.backgroundRotation.set(0, 0, 0);
   scene.fog.color.set(map.fog); scene.fog.density = map.fogDen; U.uFogSun.value.set(map.fogSun); U.uFogH.value = map.fogH; sun.color.set(map.sunCol); sun.intensity = map.sunI; hemi.color.set(map.sky); hemi.groundColor.set(map.gnd); hemi.intensity = map.hemiI;
-  world.load(map); await prog(S(0.6)); world.update(0, true); await prog(S(0.85)); pad.g.position.set(0, map.H0 - 0.6, 0); markers.set(); st = F.stats(save); toIdle(true); updCam(0, true); R.setRenderTarget(post.rt); R.compile(scene, cam); R.setRenderTarget(null); tick(0.001); updCam(0, true); render(); await prog(1);
+  U.uLit.value = map.lit || 0; U.uCloud.value = map.shade ?? (map.night || map.water.ice ? 0 : 0.26); post.fin.uniforms.grade.value.set(...(map.grade || [1, 1, 1]));
+  world.load(map); life.set(map, world); await prog(pr(0.6)); world.update(0, true); await prog(pr(0.85)); pad.g.position.set(0, map.H0 - 0.6, 0); markers.set(); st = F.stats(save); toIdle(true); updCam(0, true); R.setRenderTarget(post.rt); R.compile(scene, cam); R.setRenderTarget(null); tick(0.001); updCam(0, true); render(); await prog(1);
 }
 
 /* ---------- mesafe tabelaları ve rekor çizgisi ---------- */
@@ -56,20 +59,19 @@ const markers = {
     const t = canvasTex(64, 256, (c) => { const g = c.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, 'rgba(255,200,60,0)'); g.addColorStop(0.7, 'rgba(255,200,60,.22)'); g.addColorStop(1, 'rgba(255,220,120,.8)'); c.fillStyle = g; c.fillRect(0, 0, 64, 256); });
     this.rec = new THREE.Mesh(new THREE.PlaneGeometry(420, 34), fx(new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))); t.repeat.set(28, 1); this.rec.renderOrder = 3; scene.add(this.rec);
   },
-  set() { this.step = [100, 250, 500, 500, 1000][map.i]; for (const m of this.list) m.n = -1; const b = save.best[map.i]; this.rec.visible = b > 60 && b < F.LENGTH[map.i] - 5; if (this.rec.visible) this.rec.position.set(0, Math.max(world.H(0, b), 0) + 15, -b); this.tick(0); },
+  set() { this.step = map.step; for (const m of this.list) m.n = -1; const b = save.best[map.i]; this.rec.visible = b > 60 && b < F.LENGTH[map.i] - 5; if (this.rec.visible) this.rec.position.set(0, Math.max(world.H(0, b), 0) + 15, -b); this.tick(0); },
   tick(d) { const f = Math.floor(d / this.step) + 1; for (let i = 0; i < 5; i++) { const n = f + i, m = this.list[n % 5]; if (m.n === n) continue; m.n = n; const D = n * this.step, x = n % 2 ? 34 : -34; m.g.visible = D < F.LENGTH[map.i] - 50 && D > 60; if (!m.g.visible) continue; m.g.position.set(x, Math.max(world.H(x, D), 0) - 1, -D); const c = m.t.image.getContext('2d'); c.fillStyle = '#1b2440'; c.fillRect(0, 0, 256, 112); c.strokeStyle = '#ffc02e'; c.lineWidth = 9; c.strokeRect(8, 8, 240, 96); c.fillStyle = '#fff'; c.font = '800 62px "Baloo 2",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(D >= 1000 ? n1(D / 1000).replace(',0', '') + ' km' : D + ' m', 128, 60); m.t.needsUpdate = true; } },
 };
 
 /* ==================== durum ==================== */
 let state = 'load', T = 0, slow = 1, fl = null, pull = 0, aim = 0, needle = 0, launchQ = 1, run = null, shake = 0, flash = 0, endT = 0, debris = null, evo = null, camYaw = 0, camPitch = 0, fov = 58, orbit = 0, lastCreak = 0, turboHeld = false, recShown = false;
-const LIFT = [0.1, 0.35, 0.75, 1.15, 0.6, 0.75, 0.5, 0.5, 0.35, 0.5];
 const inp = { x: 0, y: 0, tx: 0, ty: 0, id: null, ox: 0, oy: 0, keys: new Set() };
 const setUI = (c) => { ui.className = 's-' + c + (c === 'idle' && canEvo() ? ' ready' : ''); };
 const canEvo = () => save.tier < F.TIERS.length - 1 && F.bought(save) >= F.TIERS[save.tier + 1].need;
 
 function setPlane(p) { if (plane) { scene.remove(plane); plane.traverse((o) => { if (!o.isMesh) return; o.geometry.dispose(); for (const m of [].concat(o.material)) { if (m.map) m.map.dispose(); m.dispose(); } }); } plane = p; P = p.userData; plane.rotation.order = 'YXZ'; scene.add(plane); }
 function refreshPlane() { setPlane(makePlane(save.tier, save.up)); }
-function seatPlane(pl, yaw) { pad.seat(pl, tmp).add(pad.g.position); plane.position.copy(tmp); plane.position.y += LIFT[save.tier]; plane.position.x += yaw * -2.2 * pl; plane.rotation.set(0.35, -yaw * 0.8, 0); }
+function seatPlane(pl, yaw) { pad.seat(pl, tmp).add(pad.g.position); plane.position.copy(tmp); plane.position.y += P.lift; plane.position.x += yaw * -2.2 * pl; plane.rotation.set(0.35, -yaw * 0.8, 0); }
 function toIdle(quiet) {
   if (debris) restore(); state = 'idle'; T = 0; slow = 1; pull = 0; aim = 0; fl = null; inp.tx = inp.ty = inp.x = inp.y = 0; run = null; flash = 0; shake = 0; pad.free = false; pad.setLevel(save.up.sling); pad.setPull(0, 0); plane.visible = true; plane.scale.setScalar(1); seatPlane(0, 0); trails.forEach((t) => t.clear()); course.reset(1, map, 0, false); course.next = 1e9; course.nr = course.nt = course.nf = 1e9;
   if (!quiet) world.update(0, true); markers.set(); world.finDone = false; for (const c of world.chunks) for (const o of c.cols) o.done = 0; setUI('idle'); drawHome(); $('hint').style.display = save.flights < 4 ? '' : 'none';
@@ -100,7 +102,7 @@ const cb = {
   therm(q) { if (!q.said) { q.said = 1; setTimeout(() => (q.said = 0), 3000); pop('Termik! Yükseliyorsun', 'y'); hiss(); } },
 };
 const hiss = () => snd.sfx.ring();
-function onArch() { const v = F.COIN[map.i] * 15; run.bonus += v; snd.sfx.record(); pop('KEMER GEÇİŞİ +' + nf(v * st.income), 'g'); }
+function onArch(o) { const v = F.COIN[map.i] * 15; run.bonus += v; snd.sfx.record(); pop((o.msg || 'KEMER GEÇİŞİ') + ' +' + nf(v * st.income), 'g'); }
 function fly(dt) {
   const k = inp.keys, kx = (k.has('r') ? 1 : 0) - (k.has('l') ? 1 : 0), ky = (k.has('u') ? 1 : 0) - (k.has('d') ? 1 : 0); const tx = kx || inp.tx, ty = (ky || inp.ty) * (save.opt.inv ? -1 : 1); inp.x = damp(inp.x, tx, 9, dt); inp.y = damp(inp.y, ty, 9, dt);
   const n = Math.max(1, Math.ceil((fl.v * dt) / 2.4)), h = dt / n, e = env();
@@ -120,8 +122,7 @@ function touch0(wet, g) {
   if (fl.v > st.vb * 0.95 && run.skips !== 3) { run.skips = (run.skips || 0) + 1; fl.pitch = 0.2 + Math.max(0, Math.atan((world.H(fl.x, fl.d + 8) - g) / 8)); fl.v *= 0.74; fl.y += 0.25; fl.vy = 4; fl.lift = 5; pop('Sekti!', ''); return; }
   state = wet ? 'sink' : 'slide'; T = 0; fl.vy = 0; run.wet = wet; $('warn').className = '';
 }
-const DUST = [[0.62, 0.52, 0.36], [0.95, 0.88, 0.7], [0.85, 0.52, 0.32], [1, 1, 1], [0.5, 0.5, 0.6]];
-function dust(wet, n) { const c = wet ? [0.92, 0.98, 1] : DUST[map.i]; parts.burst(fl.x, fl.y - 0.6, -fl.d, n, () => ({ vx: (Math.random() - 0.5) * 9, vy: Math.random() * (wet ? 11 : 6), vz: -fl.v * 0.35 + (Math.random() - 0.5) * 8, life: wet ? 0.7 : 1.1, s0: wet ? 0.5 : 0.8, s1: wet ? 1.6 : 4, type: wet ? 0 : 3, a: wet ? 0.8 : 0.55, col: c, g: wet ? 16 : 0, drag: 1.5 })); }
+function dust(wet, n) { const c = wet ? [0.92, 0.98, 1] : map.dust; parts.burst(fl.x, fl.y - 0.6, -fl.d, n, () => ({ vx: (Math.random() - 0.5) * 9, vy: Math.random() * (wet ? 11 : 6), vz: -fl.v * 0.35 + (Math.random() - 0.5) * 8, life: wet ? 0.7 : 1.1, s0: wet ? 0.5 : 0.8, s1: wet ? 1.6 : 4, type: wet ? 0 : 3, a: wet ? 0.8 : 0.55, col: c, g: wet ? 16 : 0, drag: 1.5 })); }
 function slide(dt) {
   T += dt; fl.v = Math.max(0, fl.v - (run.wet ? 26 : 13) * dt - fl.v * (run.wet ? 1.6 : 0.5) * dt); const cp = Math.cos(fl.yaw); fl.x += Math.sin(fl.yaw) * fl.v * dt; fl.d += cp * fl.v * dt; const g = Math.max(world.H(fl.x, fl.d), 0); fl.pitch = damp(fl.pitch, run.wet ? -0.12 : 0.03, 6, dt); fl.roll = damp(fl.roll, run.wet ? 0.1 : 0.12, 4, dt); fl.y = run.wet ? damp(fl.y, 0.2 - T * 0.5, 4, dt) : damp(fl.y, g + P.r * 0.95, 18, dt); if (fl.v > 3 && Math.random() < 0.8) dust(run.wet, 1);
   const o = world.hit(fl.x, fl.y, fl.d, P.r * 1.4); if (o && fl.v > 14) return crash(o); if (o) fl.v = 0; if (fl.v < 0.5 && T > 0.7) { endT += dt; if (endT > 0.55) finishRun('land'); }
@@ -143,9 +144,9 @@ const confetti = (x, y, z, n, s = 26) => parts.burst(x, y, z, n, () => ({ vx: (M
 /* ---------- uçuş sonu ---------- */
 function finishRun(why) {
   if (state === 'result') return; state = 'result'; const d = Math.min(fl.d, F.LENGTH[map.i]), i = map.i, rec = d > save.best[i] + 1, isWin = why === 'win'; const A = F.distPay(d, i), B = run.coinV, C = run.bonus, W = isWin && !save.done[i] ? F.FINISH[i] : 0, tot = Math.round((A + B + C) * st.income + W);
-  save.best[i] = Math.max(save.best[i], d); save.money += tot; if (isWin) { if (!save.done[i]) { save.done[i] = 1; save.open = Math.max(save.open, Math.min(i + 1, 4)); } } store(); run.next = isWin && run.first && i < 4;
-  $('rT').textContent = isWin ? (i === 4 && run.first ? 'OYUNU BİTİRDİN!' : 'BÖLÜM TAMAM!') : rec && save.flights > 1 ? 'YENİ REKOR!' : why === 'land' ? (run.wet ? 'Suya indin' : 'Yumuşak iniş') : 'Uçuş bitti'; $('rS').textContent = isWin ? (run.next ? 'Sıradaki: ' + MAPS[i + 1].name : map.name) : 'Bitişe ' + nf(F.LENGTH[i] - d) + ' m kaldı';
-  const L = [['Mesafe', nf(A)], [`Altın (${run.n})`, nf(B)]]; if (C) L.push(['Kemer bonusu', nf(C)]); L.push(['Gelir çarpanı', '×' + st.income.toLocaleString('tr-TR', { maximumFractionDigits: 2 })]); if (W) L.push(['Bölüm ödülü', nf(W)]);
+  save.best[i] = Math.max(save.best[i], d); save.money += tot; if (isWin) { if (!save.done[i]) { save.done[i] = 1; save.open = Math.max(save.open, Math.min(i + 1, LAST)); } } store(); run.next = isWin && run.first && i < LAST;
+  $('rT').textContent = isWin ? (i === LAST && run.first ? 'OYUNU BİTİRDİN!' : 'BÖLÜM TAMAM!') : rec && save.flights > 1 ? 'YENİ REKOR!' : why === 'land' ? (run.wet ? 'Suya indin' : 'Yumuşak iniş') : 'Uçuş bitti'; $('rS').textContent = isWin ? (run.next ? 'Sıradaki: ' + MAPS[i + 1].name : map.name) : 'Bitişe ' + nf(F.LENGTH[i] - d) + ' m kaldı';
+  const L = [['Mesafe', nf(A)], [`Altın (${run.n})`, nf(B)]]; if (C) L.push(['Geçiş bonusu', nf(C)]); L.push(['Gelir çarpanı', '×' + st.income.toLocaleString('tr-TR', { maximumFractionDigits: 2 })]); if (W) L.push(['Bölüm ödülü', nf(W)]);
   $('rL').innerHTML = L.map(([a, b]) => `<li><span>${a}</span><b>${b}</b></li>`).join(''); $('rP').querySelector('b').textContent = '0'; ui.className = 's-cut'; $('oRes').classList.add('on'); if (rec && !isWin && save.flights > 1) snd.sfx.record();
   const t0 = performance.now(), dv = $('rD').querySelector('b'), pv = $('rP').querySelector('b'); let c = 0; const go = () => { if (!$('oRes').classList.contains('on')) return; const t = (performance.now() - t0) / 1000, a = clamp(t / 0.8, 0, 1), b = clamp((t - 0.7) / 0.8, 0, 1); dv.textContent = nf(d * (1 - (1 - a) ** 3)); pv.textContent = nf(tot * (1 - (1 - b) ** 3)); [...$('rL').children].forEach((e, k) => t > 0.25 + k * 0.13 && e.classList.add('on')); if (b > 0 && b < 1 && ++c % 4 === 0) snd.sfx.count(); if (b < 1) requestAnimationFrame(go); else $('mVal').textContent = nf(save.money); }; go();
 }
@@ -157,7 +158,7 @@ function evolve(dt) {
   T += dt; const b = pad.g.position, rise = sstep(0, 1, T) * 11; plane.position.set(0, b.y + pad.rest.y + rise + 0.4, pad.rest.z); const sp = T < 1.15 ? T * T * 15 : 0; if (!evo.done) { plane.rotation.set(0.1, sp, 0); plane.scale.setScalar(1 - 0.35 * sstep(0.7, 1.15, T)); if (Math.random() < 0.9) for (let i = 0; i < 3; i++) { const a = Math.random() * 6.28, r = 9; parts.emit(plane.position.x + Math.cos(a) * r, plane.position.y + (Math.random() - 0.5) * 9, plane.position.z + Math.sin(a) * r, { vx: -Math.cos(a) * 15, vz: -Math.sin(a) * 15, life: 0.55, s0: 1.4, s1: 0.2, type: 2, col: [3, 2.2, 0.8], add: 1 }); } }
   if (T > 0.1 && !evo.next) evo.next = makePlane(save.tier, save.up);
   if (T > 1.15 && !evo.done) { evo.done = 1; flash = 1; setPlane(evo.next); plane.position.set(0, b.y + pad.rest.y + rise + 0.4, pad.rest.z); confetti(plane.position.x, plane.position.y, plane.position.z, 130, 34); shake = 0.6; $('oEvo').classList.add('on'); }
-  if (evo.done) { const k = T - 1.15; plane.rotation.set(0.08 + Math.sin(k * 1.3) * 0.05, 0, Math.sin(k * 0.9) * 0.12); plane.scale.setScalar(1 + 0.25 * Math.exp(-k * 5) * Math.cos(k * 14)); if (save.tier >= 2) P.tick(dt, 0.5, 0); }
+  if (evo.done) { const k = T - 1.15; plane.rotation.set(0.08 + Math.sin(k * 1.3) * 0.05, 0, Math.sin(k * 0.9) * 0.12); plane.scale.setScalar(1 + 0.25 * Math.exp(-k * 5) * Math.cos(k * 14)); P.tick(dt, save.tier >= F.T_ENGINE ? 0.5 : 0, 0, 40 + 60 * (0.5 + 0.5 * Math.sin(k * 0.9))); }
 }
 function endEvo() { if (state !== 'evolve' || !evo.done) return; $('oEvo').classList.remove('on'); snd.sfx.click(); toIdle(true); }
 
@@ -193,14 +194,14 @@ function tick(rdt) {
     thr = fl.eng ? 1 : 0; tur = fl.turboT > 0 ? 1 : 0; v = fl.v; world.update(fl.d); markers.tick(fl.d);
   } else if (state === 'slide' || state === 'sink') { slide(dt); v = fl ? fl.v : 0; } else if (state === 'crash') { T += rdt; if (T > 2.1) finishRun('crash'); } else if (state === 'evolve') evolve(dt);
   if (fl && state !== 'crash' && state !== 'result' && !debris) { plane.position.set(fl.x, fl.y, -fl.d); const wob = state === 'fly' ? Math.sin(U.uTime.value * 2.1) * 0.015 : 0; plane.rotation.set(fl.pitch + wob, -fl.yaw, -fl.roll); } else if (state === 'result' && fl && !debris && fl.d >= F.LENGTH[map.i]) { fl.d += st.vb * dt; T += dt; plane.position.set(fl.x, fl.y, -fl.d); plane.rotation.set(0.04, -fl.yaw * 0.5, Math.sin(U.uTime.value) * 0.08); }
-  tickDebris(dt); if (state !== 'evolve') P.tick(dt, state === 'idle' || state === 'pull' ? (save.tier >= 2 ? 0.28 : 0) : thr || (state === 'win' ? 0.6 : 0), tur); pad.tick(dt);
+  tickDebris(dt); if (state !== 'evolve') P.tick(dt, state === 'idle' || state === 'pull' ? (save.tier >= 2 ? 0.28 : 0) : thr || (state === 'win' ? 0.6 : 0), tur, state === 'evolve' ? 0 : v); pad.tick(dt);
   // izler ve egzoz
   const fast = state === 'fly' || state === 'win'; trails.forEach((t, i) => { if (fast) { const a = P.tips[0], s = i ? -1 : 1; tmp.set(a.x * s, a.y, a.z).applyEuler(plane.rotation).add(plane.position); const c = clamp(Math.abs(fl.roll) * 0.85 + Math.max(0, inp.y) * 0.35 - 0.12 + tur + (run.zip > 0 ? 0.8 : 0), 0, 1); t.push(tmp, c * 0.42, 0.045); } t.tick(dt, cam); });
-  if (fast && (tur || (thr && save.tier >= 3))) { tmp.copy(P.tail).applyEuler(plane.rotation).add(plane.position); const n = tur ? 2 : Math.random() < 0.4 ? 1 : 0; for (let i = 0; i < n; i++) parts.emit(tmp.x + (Math.random() - 0.5), tmp.y + (Math.random() - 0.5), tmp.z, { vx: (Math.random() - 0.5) * 2, vy: (Math.random() - 0.5) * 2, vz: -fl.v * 0.25, life: tur ? 0.7 : 0.9, s0: 0.5, s1: tur ? 3.4 : 2.2, type: 3, a: tur ? 0.42 : 0.16, col: map.night ? [0.4, 0.42, 0.6] : [1, 1, 1] }); }
-  parts.tick(dt); lines.tick(dt, v, fast ? clamp((v - 45) / 150, 0, 0.5) + tur * 0.6 + (run.zip > 0 ? 0.5 : 0) : 0); updCam(rdt); sky.update(fl ? fl.d : 0, cam);
+  if (fast && P.smoke && (thr || tur)) { const L = P.smoke; for (let i = 0; i < L.length; i++) { const q = (i - (L.length - 1) / 2) * 0.55; tmp.set(q, P.tail.y, P.tail.z + 1).applyEuler(plane.rotation).add(plane.position); parts.emit(tmp.x, tmp.y, tmp.z, { vx: (Math.random() - 0.5) * 0.7, vy: (Math.random() - 0.5) * 0.7, vz: -fl.v * 0.1, life: 1.5, s0: 0.5, s1: 2.6, type: 3, a: 0.5, col: L[i] }); } } else if (fast && (tur || (thr && F.TIERS[save.tier].snd >= 2))) { tmp.copy(P.tail).applyEuler(plane.rotation).add(plane.position); const n = tur ? 2 : Math.random() < 0.4 ? 1 : 0; for (let i = 0; i < n; i++) parts.emit(tmp.x + (Math.random() - 0.5), tmp.y + (Math.random() - 0.5), tmp.z, { vx: (Math.random() - 0.5) * 2, vy: (Math.random() - 0.5) * 2, vz: -fl.v * 0.25, life: tur ? 0.7 : 0.9, s0: 0.5, s1: tur ? 3.4 : 2.2, type: 3, a: tur ? 0.42 : 0.16, col: map.night ? [0.4, 0.42, 0.6] : [1, 1, 1] }); }
+  parts.tick(dt); lines.tick(dt, v, fast ? clamp((v - 45) / 150, 0, 0.5) + tur * 0.6 + (run.zip > 0 ? 0.5 : 0) : 0); updCam(rdt); sky.update(fl ? fl.d : 0, cam); life.tick(dt, fl ? fl.d : 0, plane.position.y, cam); post.setSun(map.sun, cam, map.night ? 0 : 0.6);
   // güneş gölgesi uçağı izler
   { const c = plane.position, sz = q.sh > 1024 ? 105 : 80, g = Math.max(world.H(c.x, -c.z), 0), s = sun.shadow.camera; if (s.right !== sz) { s.left = s.bottom = -sz; s.right = s.top = sz; s.near = 1; s.far = 900; s.updateProjectionMatrix(); } const px = (sz * 2) / (q.sh || 1024); tmp.set(Math.round(c.x / px) * px, (state === 'fly' ? lerp(g, c.y, 0.35) : c.y), Math.round((c.z - (fast ? 45 : 14)) / px) * px); sun.target.position.copy(tmp); sun.position.copy(tmp).addScaledVector(map.sun, 420); }
-  const f = post.fin.uniforms; flash = Math.max(0, flash - rdt * 1.5); f.fl.value = flash * flash; f.rad.value = damp(f.rad.value, fast ? clamp((v - 70) / 400, 0, 0.22) + tur * 1.3 + (run.zip > 0 ? 0.8 : 0) : 0, 6, rdt); f.bl.value = map.night ? 0.55 : 0.3; snd.engine(v, thr, tur, save.tier, rdt); if (fast || state === 'slide' || state === 'sink') hud();
+  const f = post.fin.uniforms; flash = Math.max(0, flash - rdt * 1.5); f.fl.value = flash * flash; f.rad.value = damp(f.rad.value, fast ? clamp((v - 70) / 400, 0, 0.22) + tur * 1.3 + (run.zip > 0 ? 0.8 : 0) : 0, 6, rdt); f.bl.value = map.night ? 0.55 : 0.3; snd.engine(v, thr, tur, F.TIERS[save.tier].snd, rdt); if (fast || state === 'slide' || state === 'sink') hud();
 }
 const render = () => { R.info.reset(); post.render(scene, cam); };
 
@@ -223,12 +224,46 @@ function drawHome() {
 function buy(id) { if (state !== 'idle') return; const u = F.UPG.find((x) => x.id === id), l = save.up[id]; if (save.tier < u.from || l >= u.max) return snd.sfx.no(); const c = F.cost(id, l); if (save.money < c) { snd.sfx.no(); return; } save.money -= c; save.up[id]++; store(); snd.sfx.buy(); drawHome(); const e = $('cards').querySelector(`[data-u=${id}]`); if (e) e.classList.add('hit'); $('money').classList.remove('pop'); void $('money').offsetWidth; $('money').classList.add('pop'); if (id === 'sling') { const s = styleOf(save.up.sling); if (s !== styleOf(save.up.sling - 1)) { banner(STYLES[s].toUpperCase().replace('I', 'I'), 'Sapan evrimleşti'); snd.sfx.record(); confetti(0, pad.g.position.y + 8, -5, 50); } pad.setLevel(save.up.sling); pad.setPull(0, 0); } else if ((id === 'fuel' && (l === 0 || l % 5 === 4)) || (id === 'turbo' && l % 4 === 3)) { refreshPlane(); seatPlane(0, 0); }
   const p = plane.position; parts.burst(p.x, p.y, p.z, 22, (t) => ({ vx: Math.cos(t * 6.28) * 9, vy: 3 + Math.random() * 7, vz: Math.sin(t * 6.28) * 9, life: 0.7, s0: 1.3, s1: 0, type: 2, col: [2.6, 2, 0.7], add: 1, g: 6 })); plane.scale.setScalar(1.12); bump = 1; if (canEvo()) snd.sfx.record(); }
 let bump = 0;
-function drawMaps() { $('maps').innerHTML = MAPS.map((m, i) => { const lk = i > save.open; return `<button class="mp ${lk ? 'lock' : ''} ${i === map.i ? 'sel' : ''}" data-m="${i}"><img src="img/map${i}.jpg" alt=""><div><b>${m.name}</b><small>${lk ? 'Önceki bölümü bitir' : `${m.when}, ${nf(F.LENGTH[i])} m<br>Rekor ${nf(save.best[i])} m`}</small></div>${lk ? '<span class="lk"><svg class="ic"><use href="#i-lock"/></svg></span>' : save.done[i] ? '<span class="ok">Bitti</span>' : ''}</button>`; }).join(''); }
-const seg = (id, v) => [...$(id).children].forEach((b) => b.classList.toggle('on', b.dataset.v === String(v))); const drawSet = () => { seg('sQ', save.opt.q); seg('sS', save.opt.snd ? 1 : 0); seg('sI', save.opt.inv ? 1 : 0); $('sR').textContent = 'Sıfırla'; };
+function drawMaps() { $('maps').innerHTML = MAPS.map((m, i) => { const lk = i > save.open; return `<button class="mp ${lk ? 'lock' : ''} ${i === map.i ? 'sel' : ''}" data-m="${i}"><img src="img/map-${m.id}.jpg" loading="lazy" alt=""><div><b>${m.name}</b><small>${lk ? 'Önceki bölümü bitir' : `${m.when}, ${nf(F.LENGTH[i])} m<br>Rekor ${nf(save.best[i])} m`}</small></div>${lk ? '<span class="lk"><svg class="ic"><use href="#i-lock"/></svg></span>' : save.done[i] ? '<span class="ok">Bitti</span>' : ''}</button>`; }).join(''); }
+const seg = (id, v) => [...$(id).children].forEach((b) => b.classList.toggle('on', b.dataset.v === String(v))); const drawSet = () => { seg('sQ', save.opt.q); seg('sS', save.opt.snd ? 1 : 0); seg('sI', save.opt.inv ? 1 : 0); };
 
-ui.addEventListener('click', async (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.u) return buy(b.dataset.u); if (b.dataset.m) { const i = +b.dataset.m; if (i > save.open) return snd.sfx.no(); $('oMap').classList.remove('on'); snd.sfx.click(); if (i !== map.i) { ui.className = 's-load'; await loadMap(i); store(); } return; }
+/* ---------- kayıt penceresi: tarayıcı, kayıt yerleri, dosya, sıfırlama ---------- */
+const when = (t) => { if (!t) return 'henüz yok'; const d = new Date(t), n = new Date(), h = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === n.toDateString() ? 'bugün ' + h : d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' }) + ' ' + h; };
+const sum = (s) => `${F.TIERS[s.tier].name}, ${MAPS[s.map].name}, ${nf(s.money)} para`;
+const say = (t, bad) => { const e = $('svM'); e.textContent = t; e.className = bad ? 'bad' : 'ok'; };
+function drawSave() {
+  $('svA').textContent = TRY ? 'Deneme modundasın, ilerleme kaydedilmiyor.' : saveOk ? 'Her uçuştan sonra kendiliğinden kaydedilir. Son kayıt: ' + when(save.at) + '.' : 'Tarayıcı kayda izin vermiyor. İlerlemeni kaybetmemek için dosyaya kaydet.';
+  $('svL').innerHTML = Array.from({ length: S.SLOTS }, (_, i) => { const q = S.readSlot(i); return `<li><div><b>Kayıt ${i + 1}</b><small>${q ? sum(q) + '<br>' + when(q.at) : 'Boş'}</small></div><button data-sv="${i}">Kaydet</button><button data-ld="${i}" ${q ? '' : 'disabled'}>Yükle</button></li>`; }).join('');
+  $('svR').innerHTML = Object.entries(S.RESET).map(([k, r]) => `<button data-rs="${k}">${r.name}</button>`).join(''); const u = S.stashed(); $('svU').hidden = !u; if (u) $('svU').querySelector('small').textContent = sum(u);
+}
+let onYes = null; function ask(t, p, yes, f, red) { $('askT').textContent = t; $('askP').textContent = p; $('askY').textContent = yes; $('askY').classList.toggle('red', !!red); onYes = f; $('oAsk').classList.add('on'); }
+/* yeni kaydı oyuna uygular; önceki hâl "Geri al" için saklanır */
+async function useSave(n, title, keep = true) { if (keep) S.stash(save); else S.unstash(); const o = save.opt; save = { ...n, opt: o }; store(); for (const e of document.querySelectorAll('.ov.on')) e.classList.remove('on'); ui.className = 's-load'; refreshPlane(); await loadMap(save.map); banner(title, F.TIERS[save.tier].name); }
+/* Oyun bir Claude sayfasında açıldıysa dosya onun kaydetme penceresinden geçer; GitHub Pages'te bu değer boştur */
+const host = window.claude && window.claude.use ? Promise.resolve(window.claude.use('downloads')).catch(() => null) : null;
+async function fileOut() {
+  if (host) { const f = S.toFile(save), d = await Promise.race([host, new Promise((r) => setTimeout(r, 4000, null))]); if (!d) return say('Bu pencere dosya kaydetmeye izin vermiyor, kayıt yerlerini kullan.', 1); try { await d.save({ filename: f.name, data: await f.text() }); say('Kaydedildi: ' + f.name); } catch (e) { say(e && e.code === 'declined' ? '' : 'Dosya kaydedilemedi, tekrar dene.', 1); } return; }
+  const f = S.toFile(save), app = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  if (app && touch && navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); return say('Kayıt dosyası hazır.'); } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); say('Kaydedildi: ' + f.name);
+}
+$('svF').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const n = await S.fromFile(f); if (!n) { snd.sfx.no(); return say('Bu dosya bir GökSapan kaydı değil ya da bozulmuş.', 1); } say(''); ask('Dosyadan yükle', sum(n) + '. Şu anki ilerlemenin yerine geçecek.', 'Yükle', () => useSave(n, 'KAYIT YÜKLENDİ')); });
+function saveClick(b) {
+  const d = b.dataset; if (TRY && !b.closest('#oAsk')) { say('Deneme modunda kayıt kapalı. Adresteki ?tier ve ?m kısmını silip aç.', 1); return true; }
+  if (d.sv) { const i = +d.sv, q = S.readSlot(i), go = () => { const ok = S.writeSlot(i, save); $('oAsk').classList.remove('on'); drawSave(); ok ? (snd.sfx.buy(), say(`Kayıt ${i + 1} yazıldı.`)) : say('Tarayıcı kayda izin vermiyor, dosyaya kaydet.', 1); }; q ? ask(`Kayıt ${i + 1} dolu`, `Üzerine yazılsın mı? İçindeki: ${sum(q)}.`, 'Üzerine yaz', go) : go(); }
+  else if (d.ld) { const q = S.readSlot(+d.ld); if (q) ask(`Kayıt ${+d.ld + 1} yüklensin mi?`, sum(q) + '. Şu anki ilerlemenin yerine geçecek.', 'Yükle', () => useSave(q, 'KAYIT YÜKLENDİ')); }
+  else if (d.rs) { const r = S.RESET[d.rs]; ask(r.name, r.text, 'Sıfırla', () => useSave(S.clean(r.run(save)), 'SIFIRLANDI'), 1); }
+  else if (b.id === 'svN') { const ok = store(); drawSave(); ok ? (snd.sfx.buy(), say('Kaydedildi.')) : say('Tarayıcı kayda izin vermiyor, dosyaya kaydet.', 1); }
+  else if (b.id === 'svO') fileOut(); else if (b.id === 'svI') $('svF').click();
+  else if (b.id === 'svU') { const u = S.stashed(); if (u) useSave(u, 'GERİ ALINDI', false); }
+  else if (b.id === 'askY') { const f = onYes; onYes = null; $('oAsk').classList.remove('on'); f && f(); } else if (b.id === 'askN') { onYes = null; $('oAsk').classList.remove('on'); snd.sfx.click(); }
+  else return false; return true;
+}
+const openSave = () => { drawSave(); say(''); $('oSet').classList.remove('on'); $('oSave').classList.add('on'); snd.sfx.click(); };
+
+ui.addEventListener('click', async (e) => { const b = e.target.closest('button'); if (!b) return; if (b.closest('#oSave,#oAsk') && !b.hasAttribute('data-close')) return saveClick(b); if (b.dataset.u) return buy(b.dataset.u); if (b.dataset.m) { const i = +b.dataset.m; if (i > save.open) return snd.sfx.no(); $('oMap').classList.remove('on'); snd.sfx.click(); if (i !== map.i) { ui.className = 's-load'; await loadMap(i); store(); } return; }
   if (b.hasAttribute('data-close')) { b.closest('.ov').classList.remove('on'); return snd.sfx.click(); }
-  switch (b.id) { case 'bMap': if (state === 'idle') { drawMaps(); $('oMap').classList.add('on'); snd.sfx.click(); } break; case 'bSet': if (state === 'idle') { drawSet(); $('oSet').classList.add('on'); snd.sfx.click(); } break; case 'rB': closeResult(); break; case 'eB': endEvo(); break; case 'bEvo': startEvo(); break; case 'sR': if (b.textContent === 'Sıfırla') b.textContent = 'Emin misin? Tekrar bas'; else { const o = save.opt; save = F.newSave(); save.opt = o; store(); $('oSet').classList.remove('on'); ui.className = 's-load'; refreshPlane(); await loadMap(0); } break; }
+  switch (b.id) { case 'bMap': if (state === 'idle') { drawMaps(); $('oMap').classList.add('on'); snd.sfx.click(); } break; case 'bSet': if (state === 'idle') { drawSet(); $('oSet').classList.add('on'); snd.sfx.click(); } break; case 'rB': closeResult(); break; case 'eB': endEvo(); break; case 'bEvo': startEvo(); break; case 'bSave': case 'sR': if (state === 'idle') openSave(); break; }
   const p = b.parentElement; if (p.id === 'sQ') { save.opt.q = b.dataset.v; applyQ(); world.load(map); world.update(0, true); } else if (p.id === 'sS') { save.opt.snd = b.dataset.v === '1'; snd.setSound(save.opt.snd); } else if (p.id === 'sI') save.opt.inv = b.dataset.v === '1'; else return; store(); drawSet(); snd.sfx.click(); });
 
 /* ---------- dokunma / fare / klavye ---------- */
@@ -246,8 +281,8 @@ document.addEventListener('visibilitychange', () => { snd.suspend(document.hidde
 let last = 0; function loop(t) { requestAnimationFrame(loop); if (document.hidden) return; const raw = last ? (t - last) / 1000 : 0.016; last = t; const dt = Math.min(raw, 0.05); if (state === 'load') return; if (bump > 0) { bump = Math.max(0, bump - dt * 5); if (state === 'idle') plane.scale.setScalar(1 + 0.12 * bump); } if (ui.classList.contains('s-load')) return; tick(dt); render(); if (raw < 0.25) adapt(raw); }
 async function boot() {
   await prog(0.08, 'Yazı tipleri'); try { await Promise.race([Promise.all([document.fonts.load('800 40px "Baloo 2"', 'VARIŞ 0m'), document.fonts.load('800 20px Nunito', 'ığşİ')]), new Promise((r) => setTimeout(r, 2500))]); } catch (e) { /* yedek yazı tipi */ }
-  U.tN.value = makeNoiseTex(); await prog(0.16, 'Gökyüzü'); sky = new Sky(R, +Q.get('sky') || (touch ? 640 : 1024)); scene.add(sky.clouds); await prog(0.24, 'Hangar'); post = new Post(R); world = new World(scene); pad = new Pad(scene); parts = new Particles(scene); course = new Course(scene, world); lines = new SpeedLines(cam); trails = [new Trail(scene), new Trail(scene)]; markers.init(); applyQ(true); refreshPlane(); snd.setSound(save.opt.snd); if (Q.has('m')) save.map = +Q.get('m'); if (Q.has('tier')) { save.tier = +Q.get('tier'); refreshPlane(); }
+  U.tN.value = makeNoiseTex(); await prog(0.16, 'Gökyüzü'); sky = new Sky(R, +Q.get('sky') || (touch ? 640 : 1024)); scene.add(sky.clouds); await prog(0.24, 'Hangar'); post = new Post(R); world = new World(scene); pad = new Pad(scene); parts = new Particles(scene); course = new Course(scene, world); life = new Life(scene); lines = new SpeedLines(cam); trails = [new Trail(scene), new Trail(scene)]; markers.init(); applyQ(true); refreshPlane(); snd.setSound(save.opt.snd); if (TRY) { save = S.clean({ ...save, map: +(Q.get('m') ?? save.map), open: LAST, tier: +(Q.get('tier') ?? save.tier) }) || save; refreshPlane(); }
   await loadMap(save.map, 0.3); if (!TEST) requestAnimationFrame(loop);
 }
-window.GS = { get course() { return course; }, get s() { return { state, fl, save, st, run, T, pull, map: map.i }; }, get save() { return save; }, tick, render, inp, THREE, scene, cam, R, world, F, startPull, release, setPull(p, n) { pull = p; T = n ?? T; }, closeResult, buy, startEvo, endEvo, loadMap, drawHome, refreshPlane, toIdle, doTurbo, get wo() { return world; }, get plane() { return plane; }, U, sun };
+window.GS = { get course() { return course; }, get s() { return { state, fl, save, st, run, T, pull, map: map.i }; }, get save() { return save; }, tick, render, inp, THREE, scene, cam, R, world, F, startPull, release, setPull(p, n) { pull = p; T = n ?? T; }, closeResult, buy, startEvo, endEvo, loadMap, drawHome, refreshPlane, toIdle, doTurbo, get wo() { return world; }, get plane() { return plane; }, U, sun, S, MAPS, useSave, openSave, updCam, post, get life() { return life; }, state(v) { state = v; } };
 boot().then(() => (window.READY = 1)).catch((e) => { console.error(e); $('lT').textContent = 'Oyun açılamadı: ' + e.message; });

@@ -19,6 +19,7 @@ const SOLID = (s, vs = '') => {
 };
 export const matSolid = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s), 'solid');
 export const matSpin = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `float sa=uTime*1.5+iP.x; float sc=cos(sa),ss=sin(sa); transformed.xy=mat2(sc,ss,-ss,sc)*transformed.xy; `), 'spin');
+export const matSlow = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `float sa=uTime*.10+iP.x; float sc=cos(sa),ss=sin(sa); transformed.xy=mat2(sc,ss,-ss,sc)*transformed.xy; `), 'slow');
 export const matBob = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `transformed.y+=sin(uTime*.7+iP.x)*1.2; transformed.x+=sin(uTime*.4+iP.z)*.8;`), 'bob');
 export const matSea = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `transformed.y+=sin(uTime*1.1+iP.x)*.25; transformed.x+=position.y*sin(uTime*.9+iP.z)*.05;`), 'sea');
 
@@ -56,8 +57,8 @@ const blob = (r, x, y, z, det, sy, seed, jit = 0.16) => {
 };
 const shade = (y0, y1, a = 0.42) => (c, x, y) => { const t = clamp((y - y0) / (y1 - y0), 0, 1); c.multiplyScalar(a + (1.25 - a) * t); };
 
-function broadleaf(col, lo, wide = 1, h = 1, seed = 1) {
-  const L = [], B = lo ? [[4.0, 0, 7.4, 0, 1]] : [[3.3, 0, 8.6, 0, 1], [2.6, 2.3, 6.8, 0.7, 1], [2.5, -1.9, 6.5, 1.5, 1], [2.4, -0.2, 6.3, -2.2, 1]];
+export function broadleaf(col, lo, wide = 1, h = 1, seed = 1) { // lo: 1 uzak, 2 çok sade
+  const L = [], B = lo ? [[lo > 1 ? 4.4 : 4.0, 0, 7.4, 0, lo > 1 ? 0 : 1]] : [[3.3, 0, 8.6, 0, 1], [2.6, 2.3, 6.8, 0.7, 1], [2.5, -1.9, 6.5, 1.5, 1], [2.4, -0.2, 6.3, -2.2, 1]];
   for (const [r, x, y, z, d] of B) L.push(tint(smoothN(blob(r, x * wide, y * h, z * wide, d, 0.86, seed + x, 0.2), 0, 6 * h, 0, 0.8), col, shade(3.6 * h, 11 * h)));
   L.push(tint(cyl(0.32, 0.55, 5 * h, lo ? 4 : 6, 0, 2.4 * h, 0), 0x5b4330)); return merge(L);
 }
@@ -149,9 +150,9 @@ export const KINDS = {
   lamp: () => ({ hi: merge([tint(cyl(0.18, 0.3, 9, 5, 0, 4.5, 0), 0x22222c), tint(new THREE.IcosahedronGeometry(0.75, 0).translate(0, 9.3, 0), 0xffffff, (c) => c.setRGB(6, 0.5, 0.3))]), mat: matSolid }),
 };
 export function kind(name, map) {
-  const key = name + (name === 'rock' || name === 'arch' ? map.i : '');
+  const key = name + (name === 'rock' || name === 'arch' ? map.id : '');
   if (cache[key]) return cache[key];
-  if (name === 'rock') return (cache[key] = { hi: rock([0x8d8a80, 0x8f897c, 0xa75a36, 0x5a616e, 0x444][map.i], 1, 2, 0.8, map.i === 3), mat: matSolid, near: 1100 });
-  if (name === 'arch') return (cache[key] = { hi: archGeo(map.i === 2 ? 0xa5512f : 0x8a8070, map.i === 2), mat: matSolid });
+  if (name === 'rock') return (cache[key] = { hi: rock(map.rock ?? 0x8d8a80, 1, 2, 0.8, map.id === 'buzul'), mat: matSolid, near: 1100 });
+  if (name === 'arch') return (cache[key] = { hi: archGeo(map.id === 'kanyon' ? 0xa5512f : 0x8a8070, map.id === 'kanyon'), mat: matSolid });
   return (cache[key] = KINDS[name]());
 }

@@ -11,6 +11,8 @@ export const U = {
   tN: { value: null },              // döşenebilir gürültü dokusu
   tSky: { value: null },            // pişirilmiş gökyüzü küpü
   uWind: { value: 1 },
+  uLit: { value: 0 },               // şehir ışıkları: 0 gündüz, 1 gece
+  uCloud: { value: 0 },             // arazideki bulut gölgesi gücü
 };
 
 /* ---------- sis: güneş yönünde renklenen, yükseğe çıktıkça incelen sis ---------- */
