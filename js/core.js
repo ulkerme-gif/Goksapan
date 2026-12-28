@@ -12,10 +12,21 @@ export const U = {
   tSky: { value: null },            // pişirilmiş gökyüzü küpü
   uWind: { value: 1 },
   uLit: { value: 0 },               // şehir ışıkları: 0 gündüz, 1 gece
-  uCloud: { value: 0 },             // arazideki bulut gölgesi gücü
+  uFogX: { value: new THREE.Vector3(0.84, 0.98, 1.2) },   // renk başına sönüm: mavi ışık daha çabuk dağılır (Rayleigh)
+  uFogR: { value: new THREE.Vector3(0.74, 0.92, 1.16) },  // yakın pusun rengi: tek saçılım mavisi
+  tP: { value: null },              // PBR doku dizisi (pbr.js)
+  uCS: { value: new THREE.Vector4(200, 360, 0.5, 0) },    // bulut katı: alt, üst, örtü eşiği, gölge gücü
+  uCW: { value: new THREE.Vector2() },                    // bulutların rüzgârla kayması
+  uWave: { value: 1 },              // dalga boyu çarpanı (yükseklik)
 };
+/* Grafik kademesi: 0 düşük, 1 orta, 2 yüksek. Gölgelendiricilere GSQ olarak geçer. */
+export const GFX = { q: 2 };
 
-/* ---------- sis: güneş yönünde renklenen, yükseğe çıktıkça incelen sis ---------- */
+/* ---------- uzaklık pusu (aerial perspective) ----------
+   Işık yol boyunca hem söner hem saçılır: sönüm her renkte ayrı (uFogX), saçılan ışık Rayleigh mavisi ile
+   güneş yönündeki Mie parlamasının toplamı. Yoğunluk yükseklikle üstel azalır ve integrali tam alınır. */
+export const INSCAT = `
+float gsMie(float s){ return pow(.16/(1.36-1.2*s),1.5)*.8; }`; // Henyey–Greenstein, g = 0.6
 THREE.ShaderChunk.fog_pars_vertex = `
 #ifdef USE_FOG
 varying vec3 vFogW;
@@ -30,15 +41,19 @@ THREE.ShaderChunk.fog_pars_fragment = `
 #ifdef USE_FOG
 varying vec3 vFogW;
 uniform vec3 fogColor; uniform float fogDensity;
-uniform vec3 uSunDir; uniform vec3 uFogSun; uniform float uFogH;
-vec3 gsFog(vec3 col){
-  float d = length(vFogW); vec3 dir = vFogW / max(d, .001);
-  float hAvg = max(cameraPosition.y + vFogW.y * .5, 0.);
-  float f = 1. - exp(-pow(d * fogDensity * exp(-hAvg * uFogH), 1.6));
-  float s = max(dot(dir, uSunDir), 0.);
-  vec3 fc = mix(fogColor, uFogSun, clamp(pow(s, 5.) * .75, 0., 1.));
-  return mix(col, fc, clamp(f, 0., 1.));
+uniform vec3 uSunDir; uniform vec3 uFogSun, uFogX, uFogR; uniform float uFogH;
+${INSCAT}
+vec3 gsFogV(vec3 col, vec3 v){
+  float d = length(v); vec3 dir = v / max(d, .001);
+  float a = max(cameraPosition.y, 0.) * uFogH, b = max(cameraPosition.y + v.y, 0.) * uFogH, k = b - a;
+  float hi = abs(k) < .002 ? exp(-a) : (exp(-a) - exp(-b)) / k;
+  float od = pow(d * fogDensity * hi, 1.6) + 5. * smoothstep(2650., 3300., d);
+  vec3 T = exp(-od * uFogX);
+  vec3 fc = mix(fogColor, uFogSun, gsMie(dot(dir, uSunDir)));
+  fc *= mix(uFogR, vec3(1.), clamp(od * 1.1, 0., 1.));
+  return col * T + fc * (1. - T);
 }
+vec3 gsFog(vec3 col){ return gsFogV(col, vFogW); }
 #endif
 `;
 THREE.ShaderChunk.fog_fragment = `
@@ -52,9 +67,23 @@ export function fx(mat, patch, key = '') {
   mat.onBeforeCompile = (s) => {
     for (const k in U) s.uniforms[k] = U[k];
     if (patch) patch(s);
+    s.fragmentShader = `#define GSQ ${GFX.q}\n` + s.fragmentShader;
   };
-  mat.customProgramCacheKey = () => key + (patch ? patch.toString().length : '');
+  mat.customProgramCacheKey = () => key + (patch ? patch.toString().length : '') + '|' + GFX.q;
   return mat;
+}
+
+/* Bulutların yere düşen gölgesi: bulut katıyla aynı örtü haritasından okunur, yalnız güneş ışığını keser */
+export const COVER = `
+uniform vec4 uCS; uniform vec2 uCW;
+float gsCover(vec2 q){ q += uCW; return smoothstep(uCS.z, uCS.z + .15, texture2D(tN, q * .00023).r * .66 + texture2D(tN, q * .00091 + .37).r * .34); }`;
+export function cloudShade(s) {
+  s.fragmentShader = s.fragmentShader.replace('void main() {', `${COVER}\nvoid main() {`)
+    .replace('#include <lights_fragment_maps>', `
+#ifdef USE_FOG
+  if (uCS.w > .01) { vec3 gP = vFogW + cameraPosition; float gS = 1. - uCS.w * gsCover(gP.xz + uSunDir.xz / max(uSunDir.y, .12) * (uCS.x + 40. - gP.y)); reflectedLight.directDiffuse *= gS; reflectedLight.directSpecular *= gS; }
+#endif
+#include <lights_fragment_maps>`);
 }
 
 /* ---------- rastgelelik ---------- */

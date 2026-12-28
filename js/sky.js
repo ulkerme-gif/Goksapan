@@ -1,5 +1,7 @@
-// sky.js — gökyüzü bir kez "pişirilir" (hacimsel bulutlar dahil), sonra oyunda bedavaya kullanılır
-import { THREE, U, noise, rng, clamp } from './core.js';
+// sky.js — gökyüzü bir kez "pişirilir": atmosferik saçılım, yıldızlar ve yüksek bulutlar. Alçak bulutlar clouds.js içinde canlı hesaplanır.
+import { THREE, U, rng, clamp } from './core.js';
+import { SCATTER, INSCAT } from './atmo.js';
+import { Clouds } from './clouds.js';
 
 /* Döşenebilir 3B gürültü (Perlin + Worley) */
 function noise3D(N = 40) {
@@ -31,7 +33,9 @@ function noise3D(N = 40) {
 const SKY_FS = `
 precision highp float; precision highp sampler3D;
 varying vec3 vP; uniform sampler3D t3; uniform sampler2D tN;
-uniform vec3 zen, mid, hor, fogC, fogS, sun, sunC, cLit, cDark; uniform float cover, stars, aurora, sunSize, moon;
+uniform vec3 zen, mid, hor, fogC, fogS, sun, sunC, cLit, cDark; uniform float cover, stars, aurora, sunSize, moon; uniform vec3 air;
+${SCATTER}
+${INSCAT}
 float h31(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
 float dens(vec3 p){ float h=(p.y-900.)/900.; if(h<0.||h>1.)return 0.;
   vec2 a=texture(t3,p*.00016).rg; float cov=texture2D(tN,p.xz*.000035).r;
@@ -43,9 +47,10 @@ vec3 aur(vec3 d){ vec3 c=vec3(0.); if(d.y<.04)return c;
   return c*smoothstep(.04,.28,d.y)*smoothstep(1.,.55,d.y); }
 void main(){
   vec3 d=normalize(vP); float y=d.y, s=max(dot(d,sun),0.);
-  vec3 f=mix(fogC,fogS,clamp(pow(s,5.)*.75,0.,1.));
+  vec3 f=mix(fogC,fogS,gsMie(dot(d,sun)));
   vec3 c=mix(hor,mid,smoothstep(0.,.24,y)); c=mix(c,zen,smoothstep(.14,.8,y));
   c+=sunC*(pow(s,5.)*.10+pow(s,28.)*.20);
+  if(air.x>0.) c=mix(c,min(atmo(d,sun,air.y)*air.z,vec3(1.9)),air.x); // atmosferik saçılım
   if(stars>0.&&y>0.){ vec3 q=d*190.; vec3 id=floor(q); float h=h31(id); vec3 o=fract(q)-.5; float st=smoothstep(.985,1.,h)*smoothstep(.22,.0,length(o)); c+=st*stars*mix(vec3(.7,.8,1.),vec3(1.,.85,.7),h31(id+7.))*2.2*smoothstep(.05,.4,y);
     float mw=texture2D(tN,d.xz*.4+.2).r*smoothstep(.42,.0,abs(dot(d,normalize(vec3(.5,.35,-.6))))); c+=mw*vec3(.10,.09,.20)*stars*smoothstep(.1,.5,y)*.7; }
   if(aurora>0.) c+=aur(d)*aurora*1.25;
@@ -82,12 +87,12 @@ void main(){ vec2 g=vUv*2.; float id=floor(g.x)+floor(g.y)*2.+1.; vec2 q=(fract(
 export class Sky {
   constructor(renderer, size) {
     this.r = renderer; this.size = size;
-    this.t3 = noise3D();
+    this.t3 = noise3D(); this.vol = new Clouds(renderer, this.t3);
     this.scene = new THREE.Scene();
     const C = () => ({ value: new THREE.Color() });
     this.mat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false,
-      uniforms: { t3: { value: this.t3 }, tN: U.tN, zen: C(), mid: C(), hor: C(), fogC: C(), fogS: C(), sun: U.uSunDir, sunC: C(), cLit: C(), cDark: C(), cover: { value: 0.5 }, stars: { value: 0 }, aurora: { value: 0 }, sunSize: { value: 1 }, moon: { value: 0 } },
+      uniforms: { t3: { value: this.t3 }, tN: U.tN, zen: C(), mid: C(), hor: C(), fogC: C(), fogS: C(), sun: U.uSunDir, sunC: C(), cLit: C(), cDark: C(), cover: { value: 0.5 }, stars: { value: 0 }, aurora: { value: 0 }, sunSize: { value: 1 }, moon: { value: 0 }, air: { value: new THREE.Vector3() } },
       vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: SKY_FS,
     });
     this.scene.add(new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), this.mat));
@@ -103,8 +108,8 @@ export class Sky {
   bake(m) {
     const u = this.mat.uniforms, p = this.puffMat.uniforms;
     U.uSunDir.value.copy(m.sun);
-    u.zen.value.set(m.zen); u.mid.value.set(m.mid); u.hor.value.set(m.hor); u.fogC.value.set(m.fog); u.fogS.value.set(m.fogSun); u.sunC.value.set(m.sunCol);
-    u.cLit.value.set(m.cloudLit); u.cDark.value.set(m.cloudDark); u.cover.value = m.cloud; u.stars.value = m.stars; u.aurora.value = m.aurora; u.sunSize.value = m.sunSize; u.moon.value = m.moon || 0;
+    u.zen.value.set(m.zen); u.mid.value.set(m.mid); u.hor.value.set(m.hor); u.fogC.value.copy(m.fogC); u.fogS.value.copy(m.fogS); u.air.value.set(m.air.w, m.air.turb, m.air.sk); u.sunC.value.set(m.sunCol);
+    u.cLit.value.set(m.cloudLit); u.cDark.value.set(m.cloudDark); u.cover.value = m.cloud - 0.05; u.stars.value = m.stars; u.aurora.value = m.aurora; u.sunSize.value = m.sunSize; u.moon.value = m.moon || 0;
     p.sunC.value.set(m.sunCol).multiplyScalar(m.night ? 0.3 : 1); p.cLit.value.set(m.cloudLit); p.cDark.value.set(m.cloudDark);
     const tm = this.r.toneMapping; this.r.toneMapping = THREE.NoToneMapping;
     this.cam.update(this.r, this.scene);
@@ -113,10 +118,10 @@ export class Sky {
     U.tSky.value = this.cube.texture;
     if (this.env) this.env.dispose();
     this.env = this.pm.fromCubemap(this.cube.texture);
-    this.map = m; this.layClouds();
+    this.map = m; this.vol.set(m); this.layClouds();
     return { bg: this.cube.texture, env: this.env.texture };
   }
-  /* Yakın bulutlar: güneşe göre ışıklandırılmış tabelalar (billboard) */
+  /* Yalnız düşük kalitede: güneşe göre ışıklandırılmış tabela bulutlar (billboard) */
   initClouds() {
     const N = 64, g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(2, 2);
     g.index = q.index; g.attributes.position = q.attributes.position; g.attributes.uv = q.attributes.uv;
@@ -124,7 +129,7 @@ export class Sky {
     this.off.setUsage(THREE.DynamicDrawUsage); g.setAttribute('off', this.off); g.setAttribute('par', this.par);
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, fog: true, premultipliedAlpha: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tP: { value: this.puffRT.texture }, uSunDir: U.uSunDir, uFogSun: U.uFogSun, uFogH: U.uFogH },
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), tP: { value: this.puffRT.texture }, uSunDir: U.uSunDir, uFogSun: U.uFogSun, uFogH: U.uFogH, uFogX: U.uFogX, uFogR: U.uFogR },
       vertexShader: `attribute vec4 off; attribute vec2 par; varying vec2 vUv; varying float vA; ${THREE.ShaderChunk.fog_pars_vertex}
         void main(){ vec4 mvPosition=viewMatrix*vec4(off.xyz,1.); float dz=-mvPosition.z; vec2 k=position.xy*off.w*vec2(par.y,.8); vA=smoothstep(8.,70.,dz-off.w*.25);
         mvPosition.xy+=k; gl_Position=projectionMatrix*mvPosition; vec2 t=vec2(mod(par.x,2.),floor(par.x*.5)); vUv=(uv*.96+.02+t)*.5; ${THREE.ShaderChunk.fog_vertex} }`,
@@ -139,7 +144,7 @@ export class Sky {
     this.clouds.geometry.instanceCount = this.list.length;
   }
   update(d, cam) {
-    const L = this.list; if (!L.length) return;
+    const L = this.list; this.clouds.visible = !this.vol.on; if (!L.length || this.vol.on) return;
     for (const c of L) { while (d - c.z > 260) c.z += 3600; while (c.z - d > 3340) c.z -= 3600; c.q = c.z - d; }
     L.sort((a, b) => b.q - a.q); // uzaktan yakına
     L.forEach((c, i) => { this.off.setXYZW(i, c.x, c.y, -c.z, c.s); this.par.setXY(i, c.t, c.a); });

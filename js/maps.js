@@ -2,6 +2,7 @@
 import { THREE, noise, fbm, ridge, sstep, lerp, clamp, rng } from './core.js';
 import { STAGES, LENGTH } from './flight.js';
 import { CITIES } from './cities.js';
+import { erode } from './erosion.js';
 
 const dir = (az, el) => { const a = az * Math.PI / 180, e = el * Math.PI / 180; return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)); };
 const abs = Math.abs, sin = Math.sin;
@@ -16,13 +17,16 @@ function shape(m, x, d, h) {
   return w > 0 ? lerp(h, m.runY, w) : h;
 }
 
+/* kar parıltısı: güneşle göz arasına denk gelen buz tanecikleri */
+const SNOW = `{ vec3 p=vW; vec2 q=floor(p.xz*5.); float gl=step(.985,h21(q+floor(p.y*3.)))*pow(max(0.,dot(normalize(vec3(h21(q)-.5,.8,h21(q.yx+7.)-.5)),normalize(normalize(cameraPosition-p)+uSunDir))),40.); totalEmissiveRadiance+=vec3(1.,.93,.9)*gl*5.*wA.w*(1.-smoothstep(12.,90.,gD)); }`;
+
 const DEFS = [
   {
-    id: 'vadi', name: 'Yeşil Vadi', when: 'Sabah', runY: 7, autumn: 1, extra: ['turbT', 'turbR'], rock: 0x8d8a80, dust: [0.62, 0.52, 0.36], dense: 170, cell: 8,
+    id: 'vadi', name: 'Yeşil Vadi', when: 'Sabah', runY: 7, ero: { a: 25, f: 165, m: (x, d, h) => sstep(230, 430, abs(x)) * sstep(16, 60, h) }, eroG: 'mix(.35,1.,smoothstep(26.,75.,p0.y))*smoothstep(9.,24.,p0.y)', autumn: 1, extra: ['turbT', 'turbR'], rock: 0x8d8a80, dust: [0.62, 0.52, 0.36], dense: 170, cell: 8,
     sun: dir(52, 31), sunCol: 0xfff0d2, sunI: 3.7, sky: 0xbfdcff, gnd: 0x6b7a3a, hemiI: 1.25, envI: 0.8,
     fog: 0xb9d3ea, fogDen: 0.00052, fogH: 0.0035, fogSun: 0xffe6b8,
     zen: 0x1f5fb8, mid: 0x6fb0ea, hor: 0xcfe3f2, cloud: 0.52, cloudLit: 0xffffff, cloudDark: 0x9fb4cf, stars: 0, aurora: 0, sunSize: 1, puff: 26,
-    water: { deep: 0x0d4a55, shal: 0x3f9a86, foam: 0.5, ref: 0.75 },
+    water: { deep: 0x0d4a55, shal: 0x3f9a86, foam: 0.5, ref: 0.75, wave: 0.5 },
     height(x, d) {
       const cx = 70 * sin(d * 0.0021 + 0.6) + 38 * sin(d * 0.0053), ax = abs(x - cx);
       let h = 10 + fbm(x * 0.0042, d * 0.0042, 4) * 27 + sstep(170, 640, ax) * 30;
@@ -68,10 +72,12 @@ const DEFS = [
       c=mix(c,mix(vec3(.27,.25,.22),vec3(.44,.41,.36),r1.a)*(.7+.6*n3.g),rk);
       c=mix(c,vec3(.80,.85,.92),smoothstep(165.,215.,p.y+(n2.r-.5)*70.)*smoothstep(.62,.3,sl));
       c=mix(vec3(.40,.34,.22)*(.8+.4*n3.g),c,smoothstep(.2,2.6,p.y+(n2.r-.5)*1.6));
-      bump=(vec3(n3.g,0.,n4.g)-.5)*(.22*near+.5*rk);`,
+      float sn=smoothstep(165.,215.,p.y+(n2.r-.5)*70.)*smoothstep(.62,.3,sl), so=1.-smoothstep(.2,2.6,p.y+(n2.r-.5)*1.6);
+      wA=vec4((1.-rk)*(1.-.75*fm),rk,0.,0.); wB.x=.75*fm*(1.-rk)+onR*2.; wA=mix(wA,vec4(0.,0.,0.,1.),sn); wA=mix(wA,vec4(0.,0.,1.,0.),so); wB*=(1.-sn)*(1.-so);
+      bump=(vec3(n3.g,0.,n4.g)-.5)*(.16*near+.3*rk);`,
   },
   {
-    id: 'ada', name: 'Turkuaz Adalar', when: 'Öğle', runY: 5, extra: ['arch'], rock: 0x8f897c, dust: [0.95, 0.88, 0.7], dense: 200, cell: 8,
+    id: 'ada', name: 'Turkuaz Adalar', when: 'Öğle', runY: 5, ero: { a: 15, f: 88, m: (x, d, h) => sstep(12, 38, h) }, eroG: 'smoothstep(7.,24.,p0.y)', extra: ['arch'], rock: 0x8f897c, dust: [0.95, 0.88, 0.7], dense: 200, cell: 8,
     sun: dir(-58, 46), sunCol: 0xfff6e2, sunI: 4.0, sky: 0xa8e0ff, gnd: 0x7fc7b4, hemiI: 1.35, envI: 0.9,
     fog: 0xaedcee, fogDen: 0.00046, fogH: 0.003, fogSun: 0xfff3d0,
     zen: 0x0e57b5, mid: 0x4fb2ee, hor: 0xc4e9f3, cloud: 0.44, cloudLit: 0xffffff, cloudDark: 0xa9c6dd, stars: 0, aurora: 0, sunSize: 1, puff: 22,
@@ -105,10 +111,11 @@ const DEFS = [
       c=mix(c,vec3(.55,.62,.5),smoothstep(-.4,-9.,p.y)*.8); c*=mix(.72,1.,smoothstep(-.1,.7,p.y));
       float rk=smoothstep(.32,.5,sl+(n2.a-.5)*.22)*smoothstep(1.,5.,p.y); vec4 r1=mix(texture2D(tN,vec2(p.x+p.z,p.y*1.6)*.03*.21),texture2D(tN,vec2(p.x+p.z,p.y*1.6)*.03),.18+.7*near2);
       c=mix(c,mix(vec3(.25,.22,.19),vec3(.47,.42,.34),r1.a)*(.7+.6*n3.g),rk);
-      bump=(vec3(n3.g,0.,n4.g)-.5)*(.2*near+.5*rk);`,
+      float so=1.-smoothstep(2.6,4.2,p.y+(n2.r-.5)*2.4); wA=mix(vec4(1.-rk,rk,0.,0.),vec4(0.,0.,1.,0.),so*(1.-rk));
+      bump=(vec3(n3.g,0.,n4.g)-.5)*(.14*near+.3*rk);`,
   },
   {
-    id: 'kanyon', name: 'Kızıl Kanyon', when: 'Gün batımı', runY: 9, extra: ['arch'], rock: 0xa75a36, dust: [0.85, 0.52, 0.32], wlit: 0.8, dense: 330, cell: 11,
+    id: 'kanyon', name: 'Kızıl Kanyon', when: 'Gün batımı', runY: 9, ero: { a: 24, f: 74, m: (x, d, h) => sstep(16, 52, h) }, eroG: 'smoothstep(12.,34.,p0.y)*.9', extra: ['arch'], rock: 0xa75a36, dust: [0.85, 0.52, 0.32], wlit: 0.8, dense: 330, cell: 11,
     sun: dir(38, 14), sunCol: 0xffc592, sunI: 3.9, sky: 0xd9a8b4, gnd: 0x8a5240, hemiI: 1.35, envI: 0.9,
     fog: 0xdfa68f, fogDen: 0.00046, fogH: 0.0028, fogSun: 0xffc37a,
     zen: 0x35478f, mid: 0xd98a7a, hor: 0xffc58a, cloud: 0.55, cloudLit: 0xffc491, cloudDark: 0x8d5f82, stars: 0.15, aurora: 0, sunSize: 1.7, puff: 12,
@@ -140,10 +147,11 @@ const DEFS = [
       float hx=105.*sin(-p.z*.0013)+48.*sin(-p.z*.0037+1.)+62.; float hd=abs(p.x-hx), rm=step(1.5,p.y)*smoothstep(27.,24.,p.y)*step(sl,.32);
       c=mix(c,vec3(.085,.08,.085)*(.8+.4*n3.g),smoothstep(5.4,5.,hd)*rm); c=mix(c,vec3(.85,.6,.12),smoothstep(.34,.2,hd)*step(.45,fract(p.z/14.))*rm);
       c=mix(vec3(.34,.20,.12),c,smoothstep(-.2,1.8,p.y+(n2.r-.5)*1.4));
-      bump=vec3(n3.g-.5,(s1-.5)*.7*rk,n4.g-.5)*(.25*near+.45*rk);`,
+      wA=vec4(0.,rk,(1.-rk)*.45,0.); wB=vec2((1.-rk)*.55,smoothstep(5.4,5.,hd)*rm*4.);
+      bump=vec3(n3.g-.5,(s1-.5)*.7*rk,n4.g-.5)*(.18*near+.4*rk);`,
   },
   {
-    id: 'buzul', name: 'Buzul Geçidi', when: 'Kutup şafağı', runY: 8, extra: ['turbT', 'turbR'], rock: 0x5a616e, dust: [1, 1, 1], dense: 200, cell: 9,
+    id: 'buzul', name: 'Buzul Geçidi', when: 'Kutup şafağı', runY: 8, glow: SNOW, ero: { a: 40, f: 175, m: (x, d, h) => sstep(24, 90, h) }, eroG: 'mix(.3,1.,smoothstep(24.,80.,p0.y))*smoothstep(8.,24.,p0.y)', extra: ['turbT', 'turbR'], rock: 0x5a616e, dust: [1, 1, 1], dense: 200, cell: 9,
     sun: dir(-34, 13), sunCol: 0xffc9ae, sunI: 3.3, sky: 0x8fb2ea, gnd: 0x7f93c4, hemiI: 1.55, envI: 1,
     fog: 0x9fb3dc, fogDen: 0.00048, fogH: 0.003, fogSun: 0xffc4a6,
     zen: 0x0d1c4e, mid: 0x4a63ad, hor: 0xe9b7b4, cloud: 0.36, cloudLit: 0xffd3c4, cloudDark: 0x5b6aa6, stars: 0.8, aurora: 1, sunSize: 1.3, puff: 14,
@@ -170,10 +178,10 @@ const DEFS = [
       vec4 r1=mix(texture2D(tN,vec2(p.x+p.z,p.y*1.5)*.022*.21),texture2D(tN,vec2(p.x+p.z,p.y*1.5)*.022),.18+.7*near2); float rk=smoothstep(.34,.52,sl+(n2.a-.5)*.3+(r1.r-.5)*.22);
       c=mix(c,mix(vec3(.10,.12,.17),vec3(.30,.32,.39),r1.a)*(.7+.6*n3.g),rk);
       c=mix(vec3(.50,.68,.80),c,smoothstep(-.4,1.4,p.y));
-      bump=(vec3(n3.g,0.,n4.g)-.5)*(.14*near+.55*rk); bump+=vec3(n2.r-.5,0.,n2.a-.5)*.16;`,
+      bump=(vec3(n3.g,0.,n4.g)-.5)*(.14*near+.55*rk); bump+=vec3(n2.r-.5,0.,n2.a-.5)*.16; wA=vec4(0.,rk,0.,1.-rk);`,
   },
   {
-    id: 'neon', name: 'Neon Şehir', when: 'Gece', runY: 6, dust: [0.5, 0.5, 0.6], dense: 200, cell: 16, night: 1,
+    id: 'neon', name: 'Neon Şehir', when: 'Gece', runY: 6, ero: { a: 26, f: 160, m: (x) => sstep(650, 780, abs(x)) }, eroG: '(1.-vAux.y)*smoothstep(12.,40.,p0.y)', dust: [0.5, 0.5, 0.6], dense: 200, cell: 16, night: 1,
     sun: dir(-40, 30), sunCol: 0x9fb8ff, sunI: 1.15, sky: 0x4a4fa8, gnd: 0x7a3f78, hemiI: 1.05, envI: 1.1,
     fog: 0x2a2458, fogDen: 0.00058, fogH: 0.0048, fogSun: 0x6a5cc0,
     zen: 0x060818, mid: 0x1c1a4e, hor: 0x7a3a86, cloud: 0.45, cloudLit: 0x8a68c0, cloudDark: 0x231f4c, stars: 1, aurora: 0, sunSize: 0.8, moon: 1, puff: 10,
@@ -210,8 +218,8 @@ const DEFS = [
         emis+=(dr>0.?vec3(1.,.12,.08):vec3(1.,.86,.6))*car*2.6*a.y; emis+=vec3(1.,.55,.22)*smoothstep(1.,.0,abs(rd-7.6))*.16*a.y*(step(.9,sin(al*.35)*.5+.5)*7.+.25);
       } else c=mix(c,vec3(.03,.05,.04),.5);
       float hw=smoothstep(12.,40.,p.y); c=mix(c,vec3(.028,.03,.055)*(.6+.8*n2.a),hw); vec2 g=floor(p.xz/9.); float lt=step(.965,h21(g))*step(a.y,.3)*smoothstep(150.,30.,p.y)*hw; vec2 gf=fract(p.xz/9.)-.5;
-      emis+=mix(vec3(1.,.62,.28),vec3(.6,.8,1.),h21(g+3.))*lt*smoothstep(.16,.02,dot(gf,gf))*3.; bump=(vec3(n3.g,0.,n3.r)-.5)*.1;`,
+      emis+=mix(vec3(1.,.62,.28),vec3(.6,.8,1.),h21(g+3.))*lt*smoothstep(.16,.02,dot(gf,gf))*3.; bump=(vec3(n3.g,0.,n3.r)-.5)*.1; wA=vec4(0.,hw,0.,0.); wB.y=1.-hw; wWet=.55*(1.-hw)*smoothstep(.42,.6,n2.r);`,
   },
 ];
 /* Sıra ve sayılar flight.js içindeki STAGES tablosundan gelir */
-export const MAPS = STAGES.map((st, i) => { const { len, ...n } = st; const m = { ...[...DEFS, ...CITIES].find((q) => q.id === st.id), ...n, len, i }; if (m.init) m.init(rng(i * 97 + 11)); m.H = (x, d) => shape(m, x, d, m.height(x, d)); return m; });
+export const MAPS = STAGES.map((st, i) => { const { len, ...n } = st; const m = { ...[...DEFS, ...CITIES].find((q) => q.id === st.id), ...n, len, i }; if (m.init) m.init(rng(i * 97 + 11)); const raw = (x, d) => m.height(x, d); m.H = m.ero ? (x, d) => { const h = raw(x, d); return shape(m, x, d, erode(raw, h, x, d, m.ero)); } : (x, d) => shape(m, x, d, raw(x, d)); if (m.eroG) m.eroG = m.eroG.replaceAll('p0', 'vW'); return m; });

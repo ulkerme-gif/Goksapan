@@ -1,30 +1,37 @@
 // props.js — ağaç, ev, kaya, bina... hepsi kodla üretilir (hi = yakın, lo = uzak model)
-import { THREE, fx, rng, noise, tint, merge, box, cyl, clamp } from './core.js';
+import { THREE, fx, cloudShade, rng, noise, tint, merge, box, cyl, clamp } from './core.js';
 
 /* ---------- malzemeler ---------- */
 const V_INST = `vec3 iP=(instanceMatrix*vec4(0.,0.,0.,1.)).xyz;`;
-export const matFol = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => {
+/* yaprak: PBR + ışık geçirgenliği (güneşe karşı bakınca yaprak içten parlar) */
+export const matFol = fx(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }), (s) => {
   s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; uniform float uTime; uniform float uWind;')
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n#ifdef USE_INSTANCING\n${V_INST} vO=position+iP*.37; float k=max(position.y-1.5,0.)*.018*uWind; transformed.x+=sin(uTime*1.7+iP.x*.05+iP.z*.04+position.y*.2)*k; transformed.z+=cos(uTime*1.3+iP.x*.07)*k*.7;\n#endif`);
   s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; uniform sampler2D tN; float gL;')
     .replace('#include <color_fragment>', `#include <color_fragment>\n gL=texture2D(tN,vO.xy*.09+vO.z*.071).g*.5+texture2D(tN,vO.zy*.11+vO.x*.05).g*.5; diffuseColor.rgb*=.45+1.1*gL;`)
-    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n normal=normalize(normal+(gL-.5)*vec3(1.1,1.4,.6));`);
+    .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n normal=normalize(normal+(gL-.5)*vec3(1.1,1.4,.6));`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(1.02-.5*gL,.4,1.);')
+    .replace('#include <aomap_fragment>', `reflectedLight.indirectDiffuse*=.62+.6*gL; reflectedLight.indirectSpecular*=gL;
+#if NUM_DIR_LIGHTS > 0 && defined( USE_FOG )
+ { vec3 gV=normalize(vFogW); float tr=pow(max(dot(gV,uSunDir),0.),3.)*.9+.12*max(dot(gV,uSunDir)+.2,0.); reflectedLight.directDiffuse+=directionalLights[0].color*diffuseColor.rgb*vec3(1.05,1.25,.55)*tr*gL*.55; }
+#endif`); cloudShade(s);
 }, 'fol');
 const SOLID = (s, vs = '') => {
   s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; uniform float uTime;')
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n vO=position;\n#ifdef USE_INSTANCING\n${V_INST} vO+=iP*.31; ${vs}\n#endif`);
   s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; uniform sampler2D tN;')
     .replace('#include <color_fragment>', `#include <color_fragment>\n float gl0=step(1.8,max(vColor.r,vColor.b)); vec3 gE=vColor.rgb*gl0; float gn=texture2D(tN,vO.xy*.06+vO.z*.05).a*.5+texture2D(tN,vO.zy*.13+vO.x*.09).g*.5; diffuseColor.rgb=mix(diffuseColor.rgb*(.62+.76*gn),vec3(0.),gl0);`)
-    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance+=gE;');
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(roughness*(1.35-.75*gn),.12,1.);')
+    .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance+=gE;'); cloudShade(s);
 };
-export const matSolid = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s), 'solid');
-export const matSpin = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `float sa=uTime*1.5+iP.x; float sc=cos(sa),ss=sin(sa); transformed.xy=mat2(sc,ss,-ss,sc)*transformed.xy; `), 'spin');
-export const matSlow = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `float sa=uTime*.10+iP.x; float sc=cos(sa),ss=sin(sa); transformed.xy=mat2(sc,ss,-ss,sc)*transformed.xy; `), 'slow');
-export const matBob = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `transformed.y+=sin(uTime*.7+iP.x)*1.2; transformed.x+=sin(uTime*.4+iP.z)*.8;`), 'bob');
-export const matSea = fx(new THREE.MeshLambertMaterial({ vertexColors: true }), (s) => SOLID(s, `transformed.y+=sin(uTime*1.1+iP.x)*.25; transformed.x+=position.y*sin(uTime*.9+iP.z)*.05;`), 'sea');
+export const matSolid = fx(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), (s) => SOLID(s), 'solid');
+export const matSpin = fx(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), (s) => SOLID(s, `float sa=uTime*1.5+iP.x; float sc=cos(sa),ss=sin(sa); transformed.xy=mat2(sc,ss,-ss,sc)*transformed.xy; `), 'spin');
+export const matSlow = fx(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), (s) => SOLID(s, `float sa=uTime*.10+iP.x; float sc=cos(sa),ss=sin(sa); transformed.xy=mat2(sc,ss,-ss,sc)*transformed.xy; `), 'slow');
+export const matBob = fx(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), (s) => SOLID(s, `transformed.y+=sin(uTime*.7+iP.x)*1.2; transformed.x+=sin(uTime*.4+iP.z)*.8;`), 'bob');
+export const matSea = fx(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42 }), (s) => SOLID(s, `transformed.y+=sin(uTime*1.1+iP.x)*.25; transformed.x+=position.y*sin(uTime*.9+iP.z)*.05;`), 'sea');
 
 /* Gökdelen: pencereler ve neon kenarlar gölgelendiricide */
-export const matTower = fx(new THREE.MeshLambertMaterial({}), (s) => {
+export const matTower = fx(new THREE.MeshStandardMaterial({ roughness: 0.6 }), (s) => {
   s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vT; varying vec3 vTN; varying float vS; varying vec3 vSc;')
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n#ifdef USE_INSTANCING\n vSc=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz)); vT=position*vSc; vTN=normal; vS=instanceColor.r;\n#endif`)
     .replace('#include <color_vertex>', '#ifdef USE_COLOR\nvColor=vec3(1.);\n#endif');
@@ -42,6 +49,7 @@ export const matTower = fx(new THREE.MeshLambertMaterial({}), (s) => {
     E+=nc*(crown*hasN*2.6*(1.-up)+edge*2.2)*(.85+.15*sin(uTime*2.+vS*40.));
     float sg=step(.72,fract(vS*5.1))*step(.5,abs(vTN.z)); vec2 sp=(vec2(vT.x,vT.y-vSc.y*.62))/vec2(vSc.x*.30,min(vSc.y*.16,9.)); if(sg>.5&&max(abs(sp.x),abs(sp.y))<1.){ float bar=step(.35,h2(floor(sp*vec2(4.,5.)+floor(uTime*1.5+vS*9.)))); E=mix(nc,nc.brg,sp.y*.5+.5)*(.5+1.6*bar)*(1.-smoothstep(.93,1.,max(abs(sp.x),abs(sp.y)))); }
     diffuseColor.rgb=mix(vec3(.05,.055,.09),vec3(.13,.11,.15),vS)*(.8+.4*texture2D(tN,w*.05).g); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.02,.03,.05),win*fade*(1.-up));`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(.62,.12,win*fade*(1.-up));')
     .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=E;');
 }, 'tower');
 

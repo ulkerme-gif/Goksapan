@@ -78,7 +78,7 @@ const gauss = (x, d, x0, d0, r) => { const q = ((x - x0) ** 2 + (d - d0) ** 2) /
 export const CITIES = [
   /* ============================ İSTANBUL ============================ */
   {
-    id: 'istanbul', name: 'İstanbul', when: 'Altın saat', runY: 5, dense: 200, cell: 9, rock: 0x8d8674, dust: [0.7, 0.62, 0.48], birds: 1, lit: 0.12, shade: 0.3, grade: [1.03, 1.0, 0.97],
+    id: 'istanbul', name: 'İstanbul', ero: { a: 14, f: 130, m: (x) => sstep(660, 820, abs(x)) }, eroG: '(1.-vAux.y)*smoothstep(40.,90.,vW.y)', when: 'Altın saat', runY: 5, dense: 200, cell: 9, rock: 0x8d8674, dust: [0.7, 0.62, 0.48], birds: 1, lit: 0.12, shade: 0.3, grade: [1.03, 1.0, 0.97],
     sun: dir(-40, 17), sunCol: 0xffcf96, sunI: 4.1, sky: 0xb4c6f0, gnd: 0x9a8468, hemiI: 1.3, envI: 0.95,
     fog: 0xe3c4a6, fogDen: 0.00042, fogH: 0.0034, fogSun: 0xffd796, zen: 0x2a5fb4, mid: 0x86aede, hor: 0xf8d7ac, cloud: 0.5, cloudLit: 0xffe6c6, cloudDark: 0x9c98ba, stars: 0, aurora: 0, sunSize: 1.4, puff: 20,
     water: { deep: 0x0a3a56, shal: 0x2f8f96, foam: 0.55, ref: 0.85, calm: 0.42 },
@@ -109,11 +109,12 @@ export const CITIES = [
       vec3 e2=vec3(0.); vec3 ct=cityG(p,near2,vec3(.36,.33,.29),mix(vec3(.30,.27,.21),vec3(.14,.20,.06),step(.6,h21(floor(p.xz/72.)))),.12,e2); float cm=smoothstep(.45,.6,a.y)*smoothstep(.55,.30,sl); c=mix(c,ct,cm); emis+=e2*cm;
       c=mix(c,rockC(p,near2,vec3(.24,.21,.17),vec3(.44,.40,.32),n3.g),smoothstep(.3,.48,sl)*step(8.,p.y));
       float qy=smoothstep(3.4,2.9,p.y)*step(-1.,p.y); c=mix(c,vec3(.46,.42,.36)*(.6+.6*n3.g)*(1.-.3*step(.9,fract(p.y*1.1))),qy); c=mix(c,vec3(.10,.14,.09),smoothstep(.5,-.4,p.y));
+      float rq=smoothstep(.3,.48,sl)*step(8.,p.y); wA=vec4(1.-rq,rq,0.,0.); wB.y=max(cm,qy)*3.; 
       bump=(vec3(n3.g,0.,n4.g)-.5)*.16*near*(1.-cm);`,
   },
   /* ============================ KAHİRE ============================ */
   {
-    id: 'kahire', name: 'Kahire', when: 'Sıcak ikindi', runY: 6, dense: 220, cell: 10, rock: 0xb99660, dust: [0.92, 0.78, 0.52], birds: 1, lit: 0, shade: 0.12, grade: [1.05, 1.0, 0.92],
+    id: 'kahire', name: 'Kahire', ero: { a: 22, f: 120, m: (x) => sstep(660, 800, abs(x)) }, eroG: '(1.-vAux.y)*smoothstep(26.,60.,vW.y)', when: 'Sıcak ikindi', runY: 6, dense: 220, cell: 10, rock: 0xb99660, dust: [0.92, 0.78, 0.52], birds: 1, lit: 0, shade: 0.12, grade: [1.05, 1.0, 0.92],
     sun: dir(56, 29), sunCol: 0xffe9bf, sunI: 4.3, sky: 0xd9dfe4, gnd: 0xb08c58, hemiI: 1.25, envI: 0.85,
     fog: 0xe6cfa4, fogDen: 0.00047, fogH: 0.003, fogSun: 0xffe8b4, zen: 0x3a7cc2, mid: 0x9cc2de, hor: 0xf0dfba, cloud: 0.26, cloudLit: 0xfff4de, cloudDark: 0xc3b49e, stars: 0, aurora: 0, sunSize: 1.4, puff: 5,
     water: { deep: 0x12484c, shal: 0x5c9070, foam: 0.25, ref: 0.8, calm: 0.3 },
@@ -147,11 +148,12 @@ export const CITIES = [
       vec3 e2=vec3(0.); vec3 ct=cityG(p,near2,vec3(.52,.43,.31),vec3(.50,.40,.27),.14,e2); float cm=smoothstep(.45,.6,a.y)*smoothstep(.4,.2,sl); c=mix(c,mix(ct,c,.22),cm);
       c=mix(c,rockC(p,near2,vec3(.48,.34,.20),vec3(.74,.58,.36),n3.g),smoothstep(.22,.42,sl)*step(9.,p.y));
       c=mix(c,vec3(.27,.22,.13)*(.7+.5*n3.g),smoothstep(3.6,2.,p.y)); 
-      bump=(vec3(n3.g+rp*.35,0.,n4.g)-.5)*.2*near*(1.-cm);`,
+      float rq=smoothstep(.22,.42,sl)*step(9.,p.y); wA=vec4(a.x*1.5,rq*1.5,(1.-rq)*(1.-min(a.x*1.4,1.)),0.); wB=vec2(cm*.5,cm*2.);
+      bump=(vec3(n3.g+rp*.2,0.,n4.g)-.5)*.2*near*(1.-cm);`,
   },
   /* ============================ PARİS ============================ */
   {
-    id: 'paris', name: 'Paris', when: 'Pastel sabah', runY: 6, dense: 200, cell: 9, rock: 0xb3a88f, dust: [0.8, 0.76, 0.66], birds: 1, lit: 0.1, shade: 0.32, grade: [1.02, 1.0, 1.0],
+    id: 'paris', name: 'Paris', ero: { a: 10, f: 140, m: (x) => sstep(700, 900, abs(x)) }, eroG: '(1.-vAux.y)*smoothstep(40.,80.,vW.y)', when: 'Pastel sabah', runY: 6, dense: 200, cell: 9, rock: 0xb3a88f, dust: [0.8, 0.76, 0.66], birds: 1, lit: 0.1, shade: 0.32, grade: [1.02, 1.0, 1.0],
     sun: dir(36, 21), sunCol: 0xffe2bd, sunI: 3.9, sky: 0xc3d4f6, gnd: 0xa39a84, hemiI: 1.35, envI: 0.95,
     fog: 0xd2d3e0, fogDen: 0.00044, fogH: 0.0034, fogSun: 0xffe3c0, zen: 0x3f76c8, mid: 0x9cc0ec, hor: 0xf6dfd2, cloud: 0.57, cloudLit: 0xfff2e6, cloudDark: 0xa9b0ce, stars: 0, aurora: 0, sunSize: 1.2, puff: 26,
     water: { deep: 0x1d4a4c, shal: 0x5f8f80, foam: 0.2, ref: 0.9, calm: 0.3 },
@@ -179,11 +181,12 @@ export const CITIES = [
       vec3 g=mix(vec3(.10,.22,.04),vec3(.21,.34,.075),n2.r)*(.62+.42*n3.g+.4*n4.g*near); g*=.9+.2*step(.5,fract((p.x+p.z)/11.))*near2; vec2 pq=abs(fract(p.xz/72.)-.5); g=mix(g,vec3(.62,.54,.40)*(.8+.35*n3.g),max(smoothstep(.028,.022,min(pq.x,pq.y)),smoothstep(.028,.022,abs(pq.x-pq.y)))*smoothstep(13.,9.,p.y)*near2); vec3 c=g;
       vec3 e2=vec3(0.); vec3 ct=cityG(p,near2,vec3(.46,.43,.38),vec3(.40,.38,.33),.05,e2); float cm=smoothstep(.45,.6,a.y)*smoothstep(.5,.3,sl); c=mix(c,ct,cm); emis+=e2*cm;
       float qy=smoothstep(5.4,4.8,p.y)*step(-1.5,p.y); c=mix(c,vec3(.55,.50,.40)*(.6+.55*n3.g)*(1.-.28*step(.88,fract(p.y*.9))),qy); c=mix(c,vec3(.13,.16,.10),smoothstep(.8,-.4,p.y));
+      float rq=smoothstep(.3,.48,sl)*step(8.,p.y); wA=vec4(1.-rq,rq,0.,0.); wB.y=max(cm,qy)*3.; 
       bump=(vec3(n3.g,0.,n4.g)-.5)*.14*near*(1.-cm);`,
   },
   /* ============================ TOKYO ============================ */
   {
-    id: 'tokyo', name: 'Tokyo', when: 'Kiraz akşamı', runY: 6, dense: 200, cell: 9, rock: 0x77727a, dust: [0.8, 0.7, 0.78], birds: 0, lit: 0.8, shade: 0, grade: [1.03, 0.98, 1.04], back: 'fuji', train: -216,
+    id: 'tokyo', name: 'Tokyo', ero: { a: 24, f: 150, m: (x) => sstep(700, 860, abs(x)) }, eroG: '(1.-vAux.y)*smoothstep(24.,60.,vW.y)', when: 'Kiraz akşamı', runY: 6, dense: 200, cell: 9, rock: 0x77727a, dust: [0.8, 0.7, 0.78], birds: 0, lit: 0.8, shade: 0, grade: [1.03, 0.98, 1.04], back: 'fuji', train: -216,
     sun: dir(-26, 9), sunCol: 0xff9f7e, sunI: 2.7, sky: 0xa79be8, gnd: 0x86648c, hemiI: 1.5, envI: 1.05,
     fog: 0xc295b4, fogDen: 0.00042, fogH: 0.0034, fogSun: 0xffae8c, zen: 0x202a78, mid: 0x7d6cc4, hor: 0xffb59e, cloud: 0.46, cloudLit: 0xffc0b4, cloudDark: 0x62549a, stars: 0.35, aurora: 0, sunSize: 1.8, puff: 14,
     water: { deep: 0x1d2c60, shal: 0x5f74aa, foam: 0.2, ref: 1, calm: 0.32 }, wlit: 0.75,
@@ -210,6 +213,7 @@ export const CITIES = [
       vec3 e2=vec3(0.); vec3 ct=cityG(p,near2,vec3(.34,.33,.35),vec3(.27,.26,.28),.16,e2); float cm=smoothstep(.45,.6,a.y)*smoothstep(.4,.2,sl); c=mix(c,ct,cm); emis+=e2*cm;
       c=mix(c,rockC(p,near2,vec3(.15,.15,.19),vec3(.32,.30,.35),n3.g),smoothstep(.3,.5,sl)*step(14.,p.y)); c=mix(c,vec3(.10,.17,.08)*(.7+.6*n3.g),smoothstep(26.,60.,p.y)*(1.-smoothstep(.3,.5,sl)));
       float qy=smoothstep(5.4,4.9,p.y)*step(-1.5,p.y); c=mix(c,vec3(.33,.32,.34)*(.6+.55*n3.g)*(1.-.28*step(.88,fract(p.y*.9))),qy); c=mix(c,vec3(.09,.10,.13),smoothstep(.8,-.4,p.y));
+      float rq=smoothstep(.3,.48,sl)*step(8.,p.y); wA=vec4(1.-rq,rq,0.,0.); wB.y=max(cm,qy)*3.; 
       bump=(vec3(n3.g,0.,n4.g)-.5)*.14*near*(1.-cm);`,
   },
   /* ============================ NEW YORK ============================ */
@@ -246,11 +250,12 @@ export const CITIES = [
       vec3 g=mix(vec3(.13,.21,.045),vec3(.26,.31,.08),n2.r)*(.62+.42*n3.g+.4*n4.g*near); g=mix(g,vec3(.52,.24,.05)*(.7+.6*n4.g),smoothstep(.50,.72,n3.r*.5+n2.a*.55)*.7); float pth=abs(texture2D(tN,p.xz*.0031).r-.5); g=mix(g,vec3(.46,.42,.35)*(.8+.35*n3.g),smoothstep(.010,.006,pth)); vec3 c=g;
       vec3 e2=vec3(0.); vec3 ct=cityG(p,near2,vec3(.37,.37,.37),vec3(.27,.27,.28),.42,e2); float cm=smoothstep(.45,.6,a.y)*smoothstep(.4,.2,sl); c=mix(c,ct,cm); emis+=e2*cm;
       float qy=smoothstep(4.1,3.6,p.y)*step(-1.5,p.y)*step(.5,1.-a.x); c=mix(c,vec3(.36,.33,.29)*(.6+.55*n3.g)*(1.-.28*step(.88,fract(p.y*.9))),qy); c=mix(c,vec3(.10,.12,.11),smoothstep(.8,-.4,p.y));
+      float rq=smoothstep(.3,.48,sl)*step(8.,p.y); wA=vec4(1.-rq,rq,0.,0.); wB.y=max(cm,qy)*3.; 
       bump=(vec3(n3.g,0.,n4.g)-.5)*.14*near*(1.-cm);`,
   },
   /* ============================ DUBAİ ============================ */
   {
-    id: 'dubai', name: 'Dubai', when: 'Sisli gün doğumu', runY: 5, dense: 210, cell: 10, rock: 0xc7a274, dust: [0.95, 0.8, 0.6], birds: 1, lit: 0.34, shade: 0, grade: [1.04, 0.99, 0.98],
+    id: 'dubai', name: 'Dubai', ero: { a: 5, f: 90, m: (x) => sstep(600, 800, x) }, eroG: 'smoothstep(590.,760.,vW.x)*.35', when: 'Sisli gün doğumu', runY: 5, dense: 210, cell: 10, rock: 0xc7a274, dust: [0.95, 0.8, 0.6], birds: 1, lit: 0.34, shade: 0, grade: [1.04, 0.99, 0.98],
     sun: dir(28, 10), sunCol: 0xffc192, sunI: 3.7, sky: 0xcdbfe8, gnd: 0xc09a78, hemiI: 1.4, envI: 1.05,
     fog: 0xf0c4ac, fogDen: 0.0013, fogH: 0.0112, fogSun: 0xffd6a2, zen: 0x3562b4, mid: 0xa39bd0, hor: 0xffc9a6, cloud: 0.36, cloudLit: 0xffdcc6, cloudDark: 0xa58cb4, stars: 0.12, aurora: 0, sunSize: 1.7, puff: 10,
     water: { deep: 0x0d5872, shal: 0x54c0b8, foam: 0.5, ref: 0.85, calm: 0.4 },
@@ -282,6 +287,7 @@ export const CITIES = [
       vec3 c=mix(vec3(.80,.58,.38),vec3(.93,.76,.54),n2.r*.6+n1.r*.5)*(.80+.22*n3.g+.18*n4.g*near); float rp=sin(p.x*.9+p.z*.45+n2.r*26.)*.5+.5; c*=mix(1.,.90+.16*rp,near); vec3 g=mix(vec3(.10,.25,.05),vec3(.19,.36,.08),n2.r)*(.7+.5*n3.g); c=mix(c,g,a.x);
       vec3 e2=vec3(0.); vec3 ct=cityG(p,near2,vec3(.55,.49,.42),mix(vec3(.60,.50,.38),vec3(.10,.42,.44),step(.86,h21(floor(p.xz/18.)))),.10,e2); float cm=smoothstep(.45,.6,a.y)*smoothstep(.4,.2,sl); c=mix(c,ct,cm); emis+=e2*cm;
       float qy=smoothstep(4.4,3.9,p.y)*step(-1.5,p.y)*step(.24,sl); c=mix(c,vec3(.62,.55,.46)*(.7+.45*n3.g),qy); c=mix(c,vec3(.52,.62,.52),smoothstep(-.2,-7.,p.y)*.8); c*=mix(.74,1.,smoothstep(-.1,.7,p.y));
-      bump=(vec3(n3.g+rp*.3,0.,n4.g)-.5)*.18*near*(1.-cm);`,
+      wA=vec4(a.x*2.,0.,1.-min(a.x*1.4,1.),0.); wB.y=max(cm,qy)*3.;
+      bump=(vec3(n3.g+rp*.2,0.,n4.g)-.5)*.18*near*(1.-cm);`,
   },
 ];

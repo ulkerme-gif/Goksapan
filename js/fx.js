@@ -1,4 +1,4 @@
-// fx.js — parçacıklar, kanat ucu izleri, hız çizgileri, altın/halka/termik ve son görüntü işleme
+// fx.js — parçacıklar, kanat ucu izleri, hız çizgileri, altın/halka/termik
 import { THREE, U, fx, canvasTex, rng, clamp, lerp, tint, merge, cyl, box } from './core.js';
 
 /* ==================== parçacık havuzu ==================== */
@@ -71,43 +71,10 @@ export class Course {
   /* cb: {coin, ring, can, therm} */
   tick(f, dt, cb) {
     this.spawn(f); const D = this.dm, t = U.uTime.value; let n = 0;
-    for (let i = this.cl.length - 1; i >= 0; i--) { const c = this.cl[i], dx = f.x - c.x, dy = f.y - c.y, dd = f.d - c.d, q = dx * dx + dy * dy + dd * dd; if (q < 130 || c.g) { c.g = Math.min(1, c.g + dt * 5); const k = 1 - Math.exp(-dt * (6 + c.g * 26)); c.x += dx * k; c.y += dy * k; c.d += (dd + f.v * dt) * k; } if (q < 13 || (c.g >= 1 && q < 60)) { cb.coin(c); this.cl.splice(i, 1); } else if (dd > 26) this.cl.splice(i, 1); }
+    for (let i = this.cl.length - 1; i >= 0; i--) { const c = this.cl[i], dx = f.x - c.x, dy = f.y - c.y, dd = f.d - c.d, q = dx * dx + dy * dy + dd * dd; if (q < 130 * (1 + (f.mag || 0) * 0.9) || c.g) { c.g = Math.min(1, c.g + dt * 5); const k = 1 - Math.exp(-dt * (6 + c.g * 26)); c.x += dx * k; c.y += dy * k; c.d += (dd + f.v * dt) * k; } if (q < 13 || (c.g >= 1 && q < 60)) { cb.coin(c); this.cl.splice(i, 1); } else if (dd > 26) this.cl.splice(i, 1); }
     for (const c of this.cl) { D.position.set(c.x, c.y + Math.sin(t * 2 + c.d * 0.1) * 0.35, -c.d); D.scale.setScalar(1 - c.g * 0.35); D.updateMatrix(); this.coins.setMatrixAt(n++, D.matrix); } this.coins.count = n; this.coins.visible = n > 0; this.coins.instanceMatrix.needsUpdate = true;
     for (const r of this.rings) { if (!r.on) continue; r.g.rotation.z += dt * 0.9; r.ch.forEach((q, i) => { q.position.z = -((t * 5 + i * 0.4) % 2.4) + 1; }); if (r.on === 2) { r.s += dt * 5; r.g.scale.setScalar(r.s); if (r.s > 2.6) { r.on = 0; r.g.visible = false; } continue; } const dd = f.d - r.d; if (dd > -f.v * dt * 1.2 - 1.5 && dd < 6 && Math.hypot(f.x - r.x, f.y - r.y) < 8.4) { r.on = 2; cb.ring(r); } else if (dd > 30) { r.on = 0; r.g.visible = false; } }
     for (const c of this.cans) { if (!c.on) continue; c.g.position.set(c.x, c.y + Math.sin(t * 2.2) * 0.6, -c.d); c.g.rotation.y = t * 1.8; const dd = f.d - c.d; if (Math.abs(dd) < 6 + f.v * dt && Math.hypot(f.x - c.x, f.y - c.y) < 7) { c.on = 0; c.g.visible = false; cb.can(c); } else if (dd > 30) { c.on = 0; c.g.visible = false; } }
     for (const q of this.therm) { if (!q.on) continue; const dd = f.d - q.d; if (Math.hypot(f.x - q.x, dd) < 17 && f.y < q.y1) { f.lift += (26 - f.lift) * (1 - Math.exp(-dt * 7)); cb.therm(q); } if (dd > 60) { q.on = 0; q.m.visible = false; } }
-  }
-}
-
-/* ==================== son işleme: HDR + parlama + renk ==================== */
-export class Post {
-  constructor(r) {
-    this.r = r; this.s = new THREE.Scene(); this.c = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.q.frustumCulled = false; this.s.add(this.q);
-    const vs = 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }', mk = (u, f) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: vs, fragmentShader: 'varying vec2 vUv;' + f, depthTest: false, depthWrite: false, toneMapped: false });
-    this.down = mk({ t: { value: null }, px: { value: new THREE.Vector2() }, th: { value: 0 } }, 'uniform sampler2D t; uniform vec2 px; uniform float th; void main(){ vec3 c=(texture2D(t,vUv+px*vec2(-1.,-1.)).rgb+texture2D(t,vUv+px*vec2(1.,-1.)).rgb+texture2D(t,vUv+px*vec2(-1.,1.)).rgb+texture2D(t,vUv+px).rgb)*.25; if(th>0.){ c=min(c,vec3(12.)); float l=max(c.r,max(c.g,c.b)); c*=smoothstep(th,th*2.2,l); } gl_FragColor=vec4(c,1.); }');
-    this.up = mk({ t: { value: null }, px: { value: new THREE.Vector2() }, k: { value: 1 } }, 'uniform sampler2D t; uniform vec2 px; uniform float k; void main(){ vec3 c=texture2D(t,vUv).rgb*.25; c+=(texture2D(t,vUv+px*vec2(1.,0.)).rgb+texture2D(t,vUv-px*vec2(1.,0.)).rgb+texture2D(t,vUv+px*vec2(0.,1.)).rgb+texture2D(t,vUv-px*vec2(0.,1.)).rgb)*.125; c+=(texture2D(t,vUv+px).rgb+texture2D(t,vUv-px).rgb+texture2D(t,vUv+px*vec2(1.,-1.)).rgb+texture2D(t,vUv-px*vec2(1.,-1.)).rgb)*.0625; gl_FragColor=vec4(c*k,1.); }'); this.up.blending = THREE.AdditiveBlending; this.up.transparent = true;
-    /* ışık huzmeleri: parlak bölgeleri güneşten dışa doğru bulaştırır */
-    this.rayM = mk({ t: { value: null }, sp: { value: new THREE.Vector2() }, k: { value: 0 } }, 'uniform sampler2D t; uniform vec2 sp; uniform float k; void main(){ vec2 v=(sp-vUv)*.052; vec2 q=vUv; vec3 c=vec3(0.); float w=1.; for(int i=0;i<18;i++){ q+=v; c+=min(texture2D(t,q).rgb,vec3(4.))*w; w*=.93; } gl_FragColor=vec4(c*.056*k,1.); }');
-    this.sun = new THREE.Vector3(); this.rays = 0;
-    this.fin = new THREE.ShaderMaterial({ uniforms: { grade: { value: new THREE.Vector3(1, 1, 1) }, sp: { value: new THREE.Vector2() }, fk: { value: 0 }, t: { value: null }, b: { value: null }, bl: { value: 0.5 }, rad: { value: 0 }, vig: { value: 1 }, fl: { value: 0 }, sat: { value: 1.12 }, asp: { value: 1 } }, vertexShader: vs, depthTest: false, depthWrite: false, fragmentShader: `varying vec2 vUv; uniform sampler2D t,b; uniform float bl,rad,vig,fl,sat,asp,fk; uniform vec3 grade; uniform vec2 sp;
-      float gh(vec2 u,float k,float r){ vec2 p=vec2(.5)+(sp-.5)*k; float d=length((u-p)*vec2(asp,1.)); return smoothstep(r,r*.82,d)*(.45+.55*smoothstep(r*.55,r,d)); }
-      void main(){ vec2 d=vUv-vec2(.5,.52); vec3 c; if(rad>.004){ c=vec3(0.); float m=dot(d,d)*rad; for(int i=0;i<7;i++) c+=texture2D(t,vUv-d*m*float(i)*.055).rgb; c/=7.; } else c=texture2D(t,vUv).rgb;
-        c+=texture2D(b,vUv).rgb*bl; if(fk>.01){ float vs=fk*clamp(dot(texture2D(b,clamp(sp,0.,1.)).rgb,vec3(.33))*.4,0.,1.); c+=vs*(vec3(.30,.55,1.)*gh(vUv,-.35,.055)*.05+vec3(.35,1.,.6)*gh(vUv,-.75,.10)*.028+vec3(1.,.55,.3)*gh(vUv,.42,.03)*.07+vec3(.7,.4,1.)*gh(vUv,-1.25,.17)*.022); } c*=grade; float l=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(l),c,sat),vec3(0.)); vec2 v=d*vec2(min(asp,1.4),1.); c*=1.-vig*smoothstep(.18,.95,dot(v,v)*1.7)*.42; c=mix(c,vec3(3.),fl);
-        gl_FragColor=vec4(c,1.); #include <tonemapping_fragment>\n #include <colorspace_fragment>\n }`.replace('#include <tonemapping', '\n#include <tonemapping') });
-    this.mips = [];
-  }
-  size(w, h, samples, bloom) {
-    if (this.rt) this.rt.dispose(); for (const m of this.mips) m.dispose(); this.mips = []; this.bloom = bloom; this.w = w; this.h = h;
-    this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples, depthBuffer: true, stencilBuffer: false }); this.fin.uniforms.asp.value = w / h;
-    if (bloom) { let a = w >> 1, b = h >> 1; for (let i = 0; i < 5; i++) { a = Math.max(a >> 1, 4); b = Math.max(b >> 1, 4); this.mips.push(new THREE.WebGLRenderTarget(a, b, { type: THREE.HalfFloatType, depthBuffer: false })); } if (this.rayRT) this.rayRT.dispose(); this.rayRT = new THREE.WebGLRenderTarget(this.mips[1].width, this.mips[1].height, { type: THREE.HalfFloatType, depthBuffer: false }); } else { this.mips.push(new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false })); }
-  }
-  /* güneşin ekrandaki yeri; ekran dışına çıkınca huzmeler söner */
-  setSun(dir, cam, k) { const v = this.sun.copy(dir).multiplyScalar(1000).add(cam.position).project(cam); const f = this._f || (this._f = new THREE.Vector3()); cam.getWorldDirection(f); const front = f.dot(dir); v.x = v.x * 0.5 + 0.5; v.y = v.y * 0.5 + 0.5; const o = Math.max(Math.abs(v.x - 0.5), Math.abs(v.y - 0.5)); this.rays = front > 0.05 ? k * clamp((0.66 - o) / 0.22, 0, 1) : 0; }
-  pass(m, to) { this.q.material = m; this.r.setRenderTarget(to); this.r.render(this.s, this.c); }
-  render(scene, cam) {
-    const r = this.r, ac = r.autoClear; r.setRenderTarget(this.rt); r.clear(); r.render(scene, cam); r.autoClear = false;
-    if (this.bloom) { let src = this.rt, w = this.w, h = this.h; const d = this.down.uniforms, u = this.up.uniforms; this.mips.forEach((m, i) => { d.t.value = src.texture; d.px.value.set(1 / w, 1 / h); d.th.value = i ? 0 : 0.95; this.pass(this.down, m); src = m; w = m.width; h = m.height; }); for (let i = this.mips.length - 1; i > 0; i--) { const m = this.mips[i]; u.t.value = m.texture; u.px.value.set(1 / m.width, 1 / m.height); u.k.value = 0.85; this.pass(this.up, this.mips[i - 1]); }
-      if (this.rays > 0.01) { const q = this.rayM.uniforms; q.t.value = this.mips[0].texture; q.sp.value.set(this.sun.x, this.sun.y); q.k.value = this.rays; this.pass(this.rayM, this.rayRT); u.t.value = this.rayRT.texture; u.px.value.set(1 / this.rayRT.width, 1 / this.rayRT.height); u.k.value = 1; this.pass(this.up, this.mips[0]); } }
-    const f = this.fin.uniforms; f.sp.value.set(this.sun.x, this.sun.y); f.fk.value = this.bloom ? this.rays : 0; f.t.value = this.rt.texture; f.b.value = this.mips[0].texture; this.pass(this.fin, null); r.autoClear = ac;
   }
 }

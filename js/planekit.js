@@ -2,7 +2,18 @@
 import { THREE, U, fx, canvasTex, rng, clamp, noise } from './core.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const std = (o, key = 'std', patch) => fx(new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0, ...o }), patch, key);
+/* Uçak ve platform malzemesi: PBR + ince kullanım izi (pürüzlülük ve normal oynaması). Parlak boyada vernik katmanı (clearcoat) vardır. */
+const WEAR = (s) => {
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOb;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vOb=position;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vOb; uniform sampler2D tN; float gw;')
+    .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n gw=texture2D(tN,vOb.xz*.23+vOb.y*.11).a*.55+texture2D(tN,vOb.zy*.9+vOb.x*.31).g*.45; roughnessFactor=clamp(roughnessFactor*(.80+.42*gw),.04,1.);')
+    .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal=normalize(normal+(texture2D(tN,vOb.xz*1.7+vOb.y).rga-.5)*.10*roughnessFactor);');
+};
+const std = (o, key = 'std', patch) => {
+  const q = { roughness: 0.45, metalness: 0, ...o }, gloss = q.roughness > 0.06 && q.roughness <= 0.5 && q.metalness < 0.7 && !q.transparent;
+  const M = gloss ? new THREE.MeshPhysicalMaterial({ ...q, clearcoat: 0.38, clearcoatRoughness: 0.17 }) : new THREE.MeshStandardMaterial(q);
+  return fx(M, (s) => { WEAR(s); if (patch) patch(s); }, key + (gloss ? 'cc' : 'w'));
+};
 
 /* ---------- geometri kurucuları ---------- */
 function finishGeo(P, T, I) {

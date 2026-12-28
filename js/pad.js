@@ -1,6 +1,7 @@
 // pad.js — fırlatma tepesi: ahşap platform, evrimleşen dev sapan ve esneyen lastikler
 import { THREE, U, fx, canvasTex, rng, tint, merge, box, cyl, clamp, lerp } from './core.js';
 import { matSolid } from './props.js';
+import { std } from './planekit.js';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 const plank = () => canvasTex(512, 512, (c, W, H) => { const r = rng(21); for (let i = 0; i < 8; i++) { const s = 0.82 + r() * 0.3; c.fillStyle = `rgb(${168 * s},${116 * s},${70 * s})`; c.fillRect(0, i * 64, W, 64); for (let k = 0; k < 46; k++) { c.strokeStyle = `rgba(60,32,12,${r() * 0.28})`; c.lineWidth = 0.6 + r() * 1.8; const y = i * 64 + r() * 64; c.beginPath(); c.moveTo(0, y); c.bezierCurveTo(170, y + r() * 8 - 4, 340, y + r() * 8 - 4, W, y); c.stroke(); } c.fillStyle = 'rgba(20,10,4,.75)'; c.fillRect(0, i * 64, W, 3); for (const x of [18, W - 24]) { c.beginPath(); c.arc(x, i * 64 + 18, 4, 0, 7); c.arc(x, i * 64 + 46, 4, 0, 7); c.fill(); } } });
@@ -14,7 +15,7 @@ const ARM = V(7.4, 9.2, -5.2);
 export class Pad {
   constructor(scene) {
     this.g = new THREE.Group(); scene.add(this.g); this.style = -1; this.rest = V(0, 5.4, -1.2); this.back = V(0, -0.34, 0.94).normalize();
-    const std = (o) => fx(new THREE.MeshStandardMaterial(o), null, 'std'); this.std = std;
+    this.std = std;
     const w = std({ map: plank(), roughness: 0.78 }), wd = std({ color: 0x5d3f27, roughness: 0.85 }), st = std({ color: 0x9aa3af, metalness: 0.95, roughness: 0.32 });
     const add = (g, m, p = this.g) => { const q = new THREE.Mesh(g, m); q.castShadow = q.receiveShadow = true; p.add(q); return q; };
     const deck = new THREE.BoxGeometry(17, 0.5, 26); { const u = deck.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getX(i) * 2, u.getY(i) * 3.2); } add(deck.translate(0, 0.75, 6), w);
@@ -26,14 +27,14 @@ export class Pad {
     add(merge(P), matSolid);
     // eğimli raylar
     const L = 17, ry = Math.asin(-this.back.y); for (const x of [-0.85, 0.85]) { const r = add(new THREE.BoxGeometry(0.2, 0.26, L), st); r.position.set(x, 0, 0); this.rail(r, L); } for (let i = 0; i < 9; i++) { const r = add(new THREE.BoxGeometry(2.4, 0.16, 0.34), wd); const t = i / 8; r.position.copy(this.rest).addScaledVector(this.back, -3 + t * 15).add(V(0, -2.3, 0)); r.rotation.x = ry; if (r.position.y < 1.1) r.visible = false; const h = r.position.y - 1; if (h > 0.4) { const k = add(new THREE.BoxGeometry(0.2, h, 0.2).translate(-0.85, -h / 2, 0), wd); k.position.copy(r.position); const k2 = add(new THREE.BoxGeometry(0.2, h, 0.2).translate(0.85, -h / 2, 0), wd); k2.position.copy(r.position); } }
-    // kızak
+    const i0 = this.g.children.length; // kızak
     this.cart = new THREE.Group(); add(new THREE.BoxGeometry(2.3, 0.26, 2.0), std({ color: 0xd6362b, roughness: 0.35 }), this.cart); for (const x of [-0.95, 0.95]) for (const z of [-0.7, 0.7]) { add(new THREE.CylinderGeometry(0.24, 0.24, 0.2, 14).rotateZ(Math.PI / 2).translate(x, -0.18, z), st, this.cart); } for (const s of [-1, 1]) add(new THREE.BoxGeometry(0.16, 1.1, 1.2).rotateZ(-s * 0.5).translate(s * 0.55, 0.5, 0), wd, this.cart); this.cart.rotation.x = ry; this.g.add(this.cart);
     // rüzgâr tulumu
     this.sock = new THREE.Group(); this.sock.position.set(-8.2, 9.2, 18.6); for (let i = 0; i < 5; i++) { const m = add(new THREE.CylinderGeometry(0.5 - i * 0.07, 0.43 - i * 0.07, 0.85, 12, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.45 + i * 0.85), std({ color: i % 2 ? 0xffffff : 0xff5a26, roughness: 0.8, side: THREE.DoubleSide }), this.sock); } this.sock.rotation.y = 0.8; this.g.add(this.sock);
     // lastikler
     this.bandMat = std({ color: 0xc23a22, roughness: 0.42 }); this.bands = []; const bg = new THREE.CylinderGeometry(1, 1, 1, 10, 1).translate(0, 0.5, 0); for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(bg, this.bandMat); m.castShadow = true; m.frustumCulled = false; this.g.add(m); this.bands.push(m); }
     this.pouch = add(new THREE.BoxGeometry(2.4, 0.85, 0.2), std({ color: 0x5a3520, roughness: 0.7 }));
-    this.wob = 0; this.wobV = 0; this.setPull(0, 0);
+    this.move = this.g.children.slice(2, i0); this.wob = 0; this.wobV = 0; this.setPull(0, 0);
   }
   rail(r, L) { const c = this.rest.clone().addScaledVector(this.back, 4.4).add(V(0, -2.1, 0)); r.position.set(r.position.x, c.y, c.z); r.rotation.x = Math.asin(-this.back.y); }
   setLevel(lvl) {
@@ -55,7 +56,7 @@ export class Pad {
   seat(pull, out) { return out.copy(this.rest).addScaledVector(this.back, pull * 11.5); }
   setPull(pull, yaw, free) {
     const p = this.seat(pull, V(0, 0, 0)); this.cart.position.copy(p).add(V(0, -1.55, 0)); if (this.cart.position.y < 1.35) this.cart.position.y = 1.35;
-    const c = free != null ? this.rest.clone().addScaledVector(this.back, free) : p.clone(); c.x += yaw * -2.2 * pull; c.y -= 0.35; c.z += free != null ? 0 : 1.2; this.pouch.position.copy(c); this.pouch.visible = true;
+    const c = free != null ? this.rest.clone().addScaledVector(this.back, free) : p.clone(); c.x += yaw * -2.2 * pull; if (free != null) c.y -= 0.35; else { c.addScaledVector(this.back, (this.tail || 1.1) + 0.12); c.y += this.high || 0; } this.pouch.position.copy(c); this.pouch.visible = true;
     const q = new THREE.Quaternion(), up = V(0, 1, 0);
     this.bands.forEach((m, i) => { const s = i < 2 ? -1 : 1, dy = i % 2 ? 0.2 : -0.2; const a = V(s * ARM.x, ARM.y + dy, ARM.z), b = V(c.x + s * 1.15, c.y + dy * 1.1, c.z), d = b.sub(a), l = d.length(); m.position.copy(a); m.quaternion.copy(q.setFromUnitVectors(up, d.normalize())); const r = clamp(0.24 * Math.sqrt(9 / l), 0.09, 0.26); m.scale.set(r, l, r); });
   }

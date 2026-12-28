@@ -1,5 +1,8 @@
 // world.js — arazi parçaları (chunk), su, bitki örtüsü yerleşimi, çarpışma ve bitiş pisti
-import { THREE, U, fx, rng, clamp, lerp, sstep, tint, merge, box, cyl, canvasTex } from './core.js';
+import { THREE, U, GFX, fx, cloudShade, rng, clamp, lerp, sstep, tint, merge, box, cyl, canvasTex } from './core.js';
+import { EROSION } from './erosion.js';
+import { PBR } from './pbr.js';
+import { waterMat } from './water.js';
 import { kind, matSolid } from './props.js';
 import { matCity } from './city.js';
 import { LENGTH } from './flight.js';
@@ -7,50 +10,36 @@ import { LENGTH } from './flight.js';
 const LEN = 240, ROWS = 20, AHEAD = 14, BEHIND = 2, EDGE = 2500;
 
 function columns(m) {
-  const a = [0]; let x = 0, s = m.cell; while (x < m.dense) { x += s; a.push(x); } while (x < EDGE) { s = Math.min(s * 1.13, 74); x += s; a.push(x); }
+  const a = [0], cap = [74, 52, 38][GFX.q]; let x = 0, s = m.cell; while (x < m.dense) { x += s; a.push(x); } while (x < EDGE) { s = Math.min(s * 1.13, cap); x += s; a.push(x); }
   return new Float32Array([...a.slice(1).reverse().map((v) => -v), ...a]);
 }
 
+/* Arazi: PBR. Sıra: piksel erozyonu → bölümün rengi (maps.js, cities.js) → yüzey dokusu → ışık */
 function terrainMat(m) {
-  return fx(new THREE.MeshLambertMaterial(), (s) => {
+  return fx(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }), (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aux; varying vec2 vAux; varying vec3 vW; varying vec3 vNw;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n vAux=aux; vW=(modelMatrix*vec4(position,1.)).xyz; vNw=normal;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vAux; varying vec3 vW; varying vec3 vNw; uniform sampler2D tN; uniform float uTime, uCloud, uLit; vec3 bump; vec3 emis;
+      varying vec2 vAux; varying vec3 vW; varying vec3 vNw; uniform sampler2D tN; uniform float uTime, uLit; vec3 bump, emis, gN; vec4 gEr; float gAO;
       float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+      ${EROSION}
+      ${PBR}
       ${m.glsl || ''}
-      vec3 albedo(vec3 p, vec3 n, vec2 a, float dist){ float near=1.-smoothstep(60.,420.,dist), near2=1.-smoothstep(120.,620.,dist); float sl=1.-n.y; bump=vec3(0.); emis=vec3(0.);
+      vec3 albedo(vec3 p, vec3 n, vec2 a, float dist){ float near=1.-smoothstep(60.,420.,dist), near2=1.-smoothstep(120.,620.,dist); float sl=1.-n.y; bump=vec3(0.); emis=vec3(0.); wA=vec4(1.,0.,0.,0.); wB=vec2(0.); wWet=0.;
         ${m.albedo}
-        if(uCloud>.0){ float cs=smoothstep(.47,.66,texture2D(tN,(p.xz+uTime*vec2(5.,2.5))*.00062).r+.16*(texture2D(tN,(p.xz+uTime*vec2(6.,3.))*.0031).r-.5)); c*=1.-uCloud*cs; }
+        if(p.y<1.6){ float wt=smoothstep(1.5,.25,p.y+(n3.g-.5)*.8); wWet=max(wWet,wt*(1.-wA.w)); c*=1.-.34*wt*(1.-wA.w); }
+        pbrMix(p,n); float dt=1.-smoothstep(120.,1100.,dist), er=gEr.x*min(gEr.w,1.);
+        c*=mix(1.,mix(.46+1.04*pH,.86+.28*pH,wA.w),dt*.9); c*=1.+er*.30-.18*clamp(-er,0.,1.); gAO=mix(1.,.5+.62*pH,dt)*(1.-.42*clamp(-er,0.,1.));
+        if(p.y<-.15){ vec2 q=p.xz*.11; float k1=texture2D(tN,q+uTime*vec2(.021,.013)).b, k2=texture2D(tN,q*1.31-uTime*vec2(.017,.024)).b; c*=1.+2.6*pow(clamp(min(k1,k2)*1.9,0.,1.),3.)*exp(p.y*.32)*near2; } // su altı ışık oyunları
         return max(c,vec3(0.)); }`)
-      .replace('#include <color_fragment>', 'diffuseColor.rgb=albedo(vW,normalize(vNw),vAux,length(vW-cameraPosition));')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal=normalize(normal+(viewMatrix*vec4(bump,0.)).xyz);')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=emis;');
+      .replace('#include <color_fragment>', `float gD=length(vW-cameraPosition); vec3 nW=normalize(vNw); gEr=gsErode(vW,nW,${m.eroG || '0.'},max(length(dFdx(vW.xz)),length(dFdy(vW.xz)))); gN=normalize(nW-vec3(gEr.y,0.,gEr.z)*nW.y);
+        diffuseColor.rgb=albedo(vW,gN,vAux,gD);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(pR,.08,1.);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal=normalize((viewMatrix*vec4(gN+bump*.5+pN*(1.-.7*smoothstep(150.,1400.,gD)),0.)).xyz);')
+      .replace('#include <emissivemap_fragment>', `totalEmissiveRadiance+=emis; ${m.glow || ''}`)
+      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse*=gAO; reflectedLight.indirectSpecular*=gAO*gAO*mix(.6,1.,wWet); reflectedLight.directDiffuse*=mix(1.,gAO,.3);');
+    cloudShade(s);
   }, 'terrain' + m.id);
-}
-
-function waterMat(m, lit) {
-  return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...U, deep: { value: new THREE.Color(m.water.deep) }, shal: { value: new THREE.Color(m.water.shal) }, foam: { value: m.water.foam }, refl: { value: m.water.ref }, ice: { value: m.water.ice || 0 }, sunC: { value: new THREE.Color(m.sunCol) }, lit: { value: lit }, night: { value: m.night || 0 }, calm: { value: m.water.calm ?? 1 } },
-    vertexShader: `attribute float depth; varying float vD; varying vec3 vW; ${THREE.ShaderChunk.fog_pars_vertex}
-      void main(){ vD=depth; vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vec4 mvPosition=viewMatrix*w; gl_Position=projectionMatrix*mvPosition; ${THREE.ShaderChunk.fog_vertex} }`,
-    fragmentShader: `varying float vD; varying vec3 vW; uniform sampler2D tN; uniform samplerCube tSky; uniform float uTime, foam, refl, ice, lit, night, calm; uniform vec3 deep, shal, sunC; ${THREE.ShaderChunk.fog_pars_fragment}
-      void main(){ if(vD<-.6)discard; vec2 p=vW.xz; vec3 V=normalize(vFogW); float dist=length(vFogW);
-        float t=uTime*(1.-ice); vec4 a=texture2D(tN,p*.011+t*vec2(.010,.006)), b=texture2D(tN,p*.037-t*vec2(.015,.010)), c=mix(vec4(.5),texture2D(tN,mat2(.8,.6,-.6,.8)*p*.067+t*vec2(.022,.017)),1.-.75*smoothstep(60.,420.,dist));
-        float k=mix(.34,.07,smoothstep(80.,1400.,dist))*(1.-ice*.75)*calm; vec3 N=normalize(vec3((a.r-b.r)+(c.r-.5)*.5,1./k,(a.a-b.a)+(c.a-.5)*.4)*vec3(1.,1.,1.)); 
-        vec3 R=reflect(V,N); R.y=abs(R.y); float fr=.03+.97*pow(1.-clamp(dot(-V,normalize(mix(N,vec3(0.,1.,0.),calm<.99?.62:0.))),0.,1.),5.); fr*=refl;
-        if(calm<.99) R=normalize(vec3(R.x,max(R.y,.0)*.75+.16,R.z)); vec3 sky=textureCube(tSky,R,calm<.99?3.5:0.).rgb; sky=min(sky,vec3(5.));
-        float dp=max(vD,0.); vec3 col=mix(shal,deep,1.-exp(-dp*.24))*lit*(.8+.4*a.r); 
-        col+=shal*lit*.35*pow(max(0.,c.r-.35),2.)*(1.-ice);
-        if(ice>.5){ float cr=smoothstep(.80,.93,b.a)+.6*smoothstep(.82,.95,c.a); vec3 sn=vec3(.78,.86,.96)*lit; col=mix(col,sn*1.1,clamp(cr*.5+smoothstep(.48,.62,a.r)*.75,0.,1.)); fr*=.55; }
-        float sp=pow(max(dot(R,uSunDir),0.),mix(520.,140.,smoothstep(100.,1200.,dist)))*(night>.5?1.2:5.)*(1.-ice*.7); 
-        vec3 o=mix(col,sky,clamp(fr,0.,1.))+sunC*sp;
-        if(night>.5){ float hu=texture2D(tN,vec2(p.x*.0075,p.y*.0009)).r; vec3 nc=mix(vec3(1.,.12,.5),vec3(.08,.65,1.),smoothstep(.40,.60,hu)); nc=mix(nc,vec3(1.,.55,.16),smoothstep(.56,.70,texture2D(tN,vec2(p.x*.013+.4,p.y*.0013)).r)); float gl=smoothstep(.46,.74,texture2D(tN,vec2(p.x*.031+(b.r-.5)*.05,p.y*.0021)).r)*(.25+.95*smoothstep(.40,.66,a.r*.4+b.r*.35+c.r*.25)); o+=nc*gl*.85*(.3+.7*smoothstep(12.,2.,vD)); }
-        float w=sin(dp*2.2-uTime*1.3+a.r*9.)*.5+.5; float fo=foam*(smoothstep(1.5,.1,dp)*(.35+.65*w)+smoothstep(.45,.0,dp))*smoothstep(.36,.62,c.g*.5+b.a*.5); o=mix(o,vec3(.95)*lit*1.35,clamp(fo,0.,1.)*(1.-ice));
-        float al=clamp(1.-exp(-dp*mix(.55,3.,ice))+fr*.8+fo,0.,1.)*smoothstep(-.6,.05,vD);
-        gl_FragColor=vec4(gsFog(o),al); }`,
-  });
 }
 
 class Chunk {
@@ -98,9 +87,16 @@ class Chunk {
   /* şehir binası: stil ve renkle; çatı payı çarpışmaya eklenir */
   bld(k, x, y, d, w, h, l, rot, seed, st, tn) { if (!this.put(k, x, y, d, w, rot, [seed, st, tn], h, l)) return false; if (Math.abs(x) < 340) { const c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot)); this.cols.push({ t: 4, x, d, hx: (w * c + l * s) / 2, hd: (w * s + l * c) / 2, y1: y + h + (k === 'bMans' ? 5 : k === 'bHip' ? 2.4 : 1) }); } return true; }
   box(k, x, y, d, w, h, l, seed) { if (this.put(k, x, y, d, w, 0, [seed, 1, 1], h, l)) { const q = k === 'tower2' ? 0.56 : 1; this.cols.push({ t: 4, x, d, hx: w / 2, hd: l / 2, y1: y + h * q }); if (k === 'tower2') this.cols.push({ t: 4, x, d, hx: w * 0.37, hd: l * 0.37, y1: y + h * 0.85 }, { t: 4, x, d, hx: w * 0.22, hd: l * 0.22, y1: y + h }); if (h > 62) this.put('lamp', x, y + h, d, 1, 0); } }
-  build(idx) {
-    const w = this.w, m = w.map, X = w.cols, nx = X.length, nr = ROWS + 1, dz = LEN / ROWS, hh = this._h; this.idx = idx; this.d0 = idx * LEN; this.cols.length = 0;
-    for (let j = -1; j <= nr; j++) for (let i = 0; i < nx; i++) hh[(j + 1) * nx + i] = m.H(X[i], this.d0 + j * dz);
+  /* Kurulum karelere bölünür: önce yükseklik satırları, sonra ağ, en son yerleşim. Uçarken takılma olmaz. */
+  begin(idx) { this.idx = idx; this.d0 = idx * LEN; this.cols.length = 0; this.job = -1; this.group.visible = false; }
+  work(n) {
+    const X = this.w.cols, nx = X.length, nr = ROWS + 1, dz = LEN / ROWS, m = this.w.map;
+    if (this.job <= nr) { for (; n > 0 && this.job <= nr; n--, this.job++) for (let i = 0; i < nx; i++) this._h[(this.job + 1) * nx + i] = m.H(X[i], this.d0 + this.job * dz); return false; }
+    this.job = null; this.mesh2(); this.group.visible = true; return true;
+  }
+  build(idx) { this.begin(idx); while (!this.work(99)); }
+  mesh2() {
+    const w = this.w, m = w.map, X = w.cols, nx = X.length, nr = ROWS + 1, dz = LEN / ROWS, hh = this._h, idx = this.idx;
     const P = this.pos.array, N = this.nor.array, A = this.aux.array, D = this.dep.array, W = this.wpos.array; let lo = 1e9, hi = -1e9;
     for (let j = 0; j < nr; j++) for (let i = 0; i < nx; i++) {
       const v = j * nx + i, q = (j + 1) * nx + i, h = hh[q], z = -j * dz; P[v * 3] = X[i]; P[v * 3 + 1] = h; P[v * 3 + 2] = z; W[v * 3] = X[i]; W[v * 3 + 1] = 0; W[v * 3 + 2] = z; D[v] = -h; if (h < lo) lo = h; if (h > hi) hi = h;
@@ -141,8 +137,11 @@ export class World {
   update(d, all) {
     const i0 = Math.floor(d / LEN) - BEHIND, i1 = i0 + AHEAD + BEHIND; const have = new Set(); const free = [];
     for (const c of this.chunks) if (c.idx >= i0 && c.idx <= i1) have.add(c.idx); else free.push(c);
-    for (let i = i0; i <= i1 && free.length; i++) if (!have.has(i)) { free.pop().build(i); if (!all) break; }
-    for (const c of this.chunks) if (c.idx > -999) c.lod(d);
+    const J = this.chunks.find((c) => c.job != null);
+    if (J && !all) { if (J.idx < i0 || J.idx > i1) { J.job = null; J.idx = -999; } else J.work(J.d0 - d < 1500 ? 99 : 3); }
+    else for (let i = i0; i <= i1 && free.length; i++) if (!have.has(i)) { const c = free.pop(); if (all || i * LEN - d < 1500) c.build(i); else c.begin(i); if (!all) break; }
+    if (all) for (const c of this.chunks) if (c.job != null) while (!c.work(99));
+    for (const c of this.chunks) if (c.idx > -999 && c.job == null) c.lod(d);
   }
   at(d) { const i = Math.floor(d / LEN); return this.chunks.filter((c) => Math.abs(c.idx - i) <= 1); }
   /* çarpışma: null | 'obj' ; kemer geçişi arch() ile bildirilir */

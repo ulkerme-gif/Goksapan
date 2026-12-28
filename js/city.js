@@ -1,5 +1,5 @@
 // city.js — şehir yapı taşları: cephe gölgelendiricisi, bina tipleri ve simge yapılar (hepsi kodla üretilir)
-import { THREE, fx, rng, noise, tint, merge, box, cyl, clamp, lerp } from './core.js';
+import { THREE, fx, cloudShade, rng, noise, tint, merge, box, cyl, clamp, lerp } from './core.js';
 import { KINDS, matSolid, matFol, matSea, matSlow, broadleaf } from './props.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -10,7 +10,7 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
    uv.y = metre cinsinden içeri çekme (mansart gibi eğimli çatılar için)
    Köşe konumu: gövde birim küptür (ölçek = bina ölçüsü); küpün dışına taşan kısım metre sayılır, böylece saçak ve çatı bina büyüyünce uzamaz.
    stiller: 0 İstanbul, 1 Kahire, 2 Paris, 3 Tokyo, 4 New York taş/tuğla, 5 cam kule */
-export const matCity = fx(new THREE.MeshLambertMaterial({ flatShading: true }), (s) => {
+export const matCity = fx(new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.85 }), (s) => {
   s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vT; varying vec3 vN0; varying vec3 vSc; varying vec3 vWp; varying vec3 vWn; varying vec4 vI; varying float vU;')
     .replace('#include <begin_vertex>', `#include <begin_vertex>
     #ifdef USE_INSTANCING
@@ -22,7 +22,8 @@ export const matCity = fx(new THREE.MeshLambertMaterial({ flatShading: true }), 
     .replace('#include <color_vertex>', '#ifdef USE_COLOR\nvColor=vec3(1.);\n#endif');
   s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
     varying vec3 vT; varying vec3 vN0; varying vec3 vSc; varying vec3 vWp; varying vec3 vWn; varying vec4 vI; varying float vU;
-    uniform float uTime, uLit; uniform sampler2D tN; uniform samplerCube tSky;
+    uniform float uTime, uLit; uniform sampler2D tN; uniform samplerCube tSky; float gR=.86, gM=0., gG=0., gH=0., gF=0.; vec3 gJ=vec3(0.);
+    vec3 gsBump(vec3 P, vec3 N, float h, float k){ vec3 a=dFdx(P), b=dFdy(P), r1=cross(b,N), r2=cross(N,a); float d=dot(a,r1); vec3 g=sign(d)*(dFdx(h)*r1+dFdy(h)*r2); return normalize(abs(d)*N-k*g); }
     float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
     float bx(float a,float b,float x,float w){return smoothstep(a-w,a+w,x)*smoothstep(b+w,b-w,x);}`)
     .replace('#include <color_fragment>', `
@@ -35,8 +36,8 @@ export const matCity = fx(new THREE.MeshLambertMaterial({ flatShading: true }), 
       vec2 rp=vT.xz; float sl=vT.y;
       if(st<.5){ float row=fract(sl*2.6), col=fract((xf?vT.z:vT.x)*1.7); C=mix(vec3(.50,.17,.075),vec3(.66,.28,.13),h2(floor(vec2((xf?vT.z:vT.x)*1.7,sl*2.6)))*.6+gr*.5); float f=clamp(1.-fwidth(sl)*5.,0.,1.); C*=mix(.9,(.62+.5*row)*(.8+.3*sin(col*6.28)),f); }
       else if(st<1.5) C=mix(vec3(.47,.37,.25),vec3(.60,.49,.34),gr)*(.8+.4*texture2D(tN,rp*.2).g);
-      else if(st<2.5){ C=vec3(.23,.28,.35)*(.72+.6*gr); float f=clamp(1.-fwidth(w.x)*2.4,0.,1.); C*=1.-.28*f*smoothstep(.10,.04,abs(fract((xf?vT.z:vT.x)/.62)-.5));
-        if(part>.5&&vT.y<vSc.y+4.3&&vT.y>vSc.y+.7){ float n=max(1.,floor(width/2.7)); float cx=fract((w.x/width+.5)*n)-.5; cx*=width/n; float yy=vT.y-vSc.y-.7; float aw=fwidth(w.x)*.7+.02; float fr=bx(-.72,.72,cx,aw)*bx(0.,2.6-.5*cx*cx,yy,aw); float gl=bx(-.45,.45,cx,aw)*bx(.35,2.1,yy,aw); C=mix(C,vec3(.70,.66,.57),fr); C=mix(C,vec3(.045,.06,.08),gl); E+=vec3(1.,.66,.34)*gl*uLit*step(.5,h2(vec2(floor((w.x/width+.5)*n),sd)))*1.6; } }
+      else if(st<2.5){ gR=.40+.25*gr; gM=.55; C=vec3(.23,.28,.35)*(.72+.6*gr); float f=clamp(1.-fwidth(w.x)*2.4,0.,1.); C*=1.-.28*f*smoothstep(.10,.04,abs(fract((xf?vT.z:vT.x)/.62)-.5));
+        if(part>.5&&vT.y<vSc.y+4.3&&vT.y>vSc.y+.7){ float n=max(1.,floor(width/2.7)); float cx=fract((w.x/width+.5)*n)-.5; cx*=width/n; float yy=vT.y-vSc.y-.7; float aw=fwidth(w.x)*.7+.02; float fr=bx(-.72,.72,cx,aw)*bx(0.,2.6-.5*cx*cx,yy,aw); float gl=bx(-.45,.45,cx,aw)*bx(.35,2.1,yy,aw); gM*=1.-max(fr,gl); gR=mix(gR,.08,gl); C=mix(C,vec3(.70,.66,.57),fr); C=mix(C,vec3(.045,.06,.08),gl); E+=vec3(1.,.66,.34)*gl*uLit*step(.5,h2(vec2(floor((w.x/width+.5)*n),sd)))*1.6; } }
       else { C=mix(vec3(.21,.215,.23),vec3(.36,.36,.36),h2(vec2(sd,4.)))*(.65+.7*texture2D(tN,rp*.06+sd*.1).g); if(st<3.5) C*=1.1; C=mix(C,vec3(.12,.24,.07)*(.6+.8*gr),step(.86,h2(vec2(sd,8.)))); }
       if(!rawG&&part<.5){ vec2 e=vSc.xz*.5-abs(vT.xz); float d=min(e.x,e.y); C*=.7+.3*smoothstep(.1,2.6,d); }
     } else { // duvar
@@ -61,21 +62,29 @@ export const matCity = fx(new THREE.MeshLambertMaterial({ flatShading: true }), 
       vec3 G=glass*(1.05+.9*vr*(h2(id+sd+4.)-.5)); if(st<4.5){ G=mix(G,vec3(.62,.58,.50)*.55,step(.62,h2(id+sd+9.))*step(f.y,.95)*.75*step(mg.y+(1.-topM-mg.y)*h2(id+sd+7.),f.y)); G*=.55+.45*smoothstep(1.-topM,1.-topM-.16,f.y); G=mix(G,frame*.55,bx(.485,.515,f.x,fw.x*.5)*fade); }
       C=mix(W,frame*(.75+.4*gr),max(fr-win,0.)*fade*(st>4.5?0.:1.)); if(st>4.5) C=mix(C,frame,.35);
       C=mix(C,G,mix(cov,win,fade)); vec3 rs=sky*re*mix(cov,win,fade); if(st>4.5) rs*=mix(vec3(1.),P*3.4+.25,.55);
-      E+=rs;
+      E+=rs; gG=mix(cov,win,fade); gJ=(nn-vWn)*gG; gR=mix(st>4.5?.34:.90-.14*gr,st>4.5?.07:.10,gG); gM=st>4.5?.45*(1.-gG):0.; gH=st>4.5?-.05*win:(max(fr-win,0.)*.07-win*.20+floorL*.05); gF=fade;
       float lp=step(1.-uLit*.5,r*.62+.38*h2(vec2(id.y,sd+3.))); vec3 lc=mix(vec3(1.,.62,.28),vec3(.95,.90,.78),step(.6,h2(id+sd+8.))); if(st>2.5&&st<3.5) lc=mix(lc,vec3(.75,.88,1.),step(.55,h2(vec2(sd,2.)))); E+=lc*mix(uLit*.22*cov,win*lp*(.45+.8*h2(id+sd+5.)),fade)*uLit*1.5;
       if(st<.5){ float bal=step(.55,h2(vec2(id.x,sd)))*step(1.5,id.y); C=mix(C,vec3(.85),bal*bx(.12,.88,f.x,fw.x)*bx(.02,.09,f.y,fw.y)*fade); C=mix(C,vec3(.10),bal*bx(.12,.88,f.x,fw.x)*bx(.09,.34,f.y,fw.y)*step(.5,fract(f.x*13.))*.75*clamp(1.-fw.x*7.,0.,1.)); }
       if(st>1.5&&st<2.5){ float bl=(id.y==2.||id.y==5.)?1.:step(.5,h2(vec2(id.y,sd)))*bx(mg.x-.1,1.1-mg.x,f.x,fw.x); float rail=bx(.0,.27,f.y,fw.y); C=mix(C,vec3(.035),bl*rail*mix(.45,.35+.55*step(.45,fract(f.x*11.)),clamp(1.-fw.x*8.,0.,1.))*step(1.5,id.y)*step(id.y,6.)*fade); C=mix(C,P*1.12,(id.y==2.||id.y==5.)?bx(-.02,.045,f.y,fw.y)*fade:0.); if(id.y<2.) C*=mix(1.,.86+.14*smoothstep(.0,.05,fract(w.y/.85)),clamp(1.-fwidth(w.y)*2.,0.,1.)); }
       if(st>2.5&&st<3.5&&tn>=.5) C=mix(C,P*1.15,bx(.0,.24,f.y,fw.y)*fade*.6);
       if(!rawG&&st<4.5){ // zemin kat dükkânları, tente ve saçak gölgesi
         float sh=smoothstep(gf,gf-.12,w.y); vec2 si=vec2(floor((w.x/width+.5)*max(1.,floor(width/5.5))),sd); float sx=fract((w.x/width+.5)*max(1.,floor(width/5.5))); vec3 aw=h2(si)<.25?vec3(.62,.07,.05):h2(si)<.45?vec3(.05,.25,.14):h2(si)<.62?vec3(.06,.14,.38):h2(si)<.8?vec3(.78,.55,.12):vec3(.75);
-        vec3 S=mix(P*.5,vec3(.03,.035,.04),bx(.06,.94,sx,.02)*bx(.35,2.9,w.y,.05)); S=mix(S,aw*(.75+.35*step(.5,fract(w.x*.9))),bx(3.,4.,w.y,.06)*bx(.03,.97,sx,.01)); C=mix(C,S*(.7+.3*gr),sh); E=mix(E,sky*.10*bx(.06,.94,sx,.02)+vec3(1.,.72,.42)*uLit*bx(.06,.94,sx,.02)*bx(.35,2.9,w.y,.05)*.9*(.4+.8*h2(si+5.)),sh);
+        vec3 S=mix(P*.5,vec3(.03,.035,.04),bx(.06,.94,sx,.02)*bx(.35,2.9,w.y,.05)); S=mix(S,aw*(.75+.35*step(.5,fract(w.x*.9))),bx(3.,4.,w.y,.06)*bx(.03,.97,sx,.01)); C=mix(C,S*(.7+.3*gr),sh); gF*=1.-sh; gG*=1.-sh; gJ*=1.-sh; gR=mix(gR,.35,sh); E=mix(E,sky*.10*bx(.06,.94,sx,.02)+vec3(1.,.72,.42)*uLit*bx(.06,.94,sx,.02)*bx(.35,2.9,w.y,.05)*.9*(.4+.8*h2(si+5.)),sh);
         C*=1.-.42*smoothstep(1.7,.0,top-w.y); }
       if(st>2.5&&st<3.5&&!rawG&&top>12.){ // tabelalar
         float sgn=step(.42,h2(vec2(sd,xf?11.:12.)))*step(.6,uLit); float ox=width*(h2(vec2(sd,13.))<.5?-.5:.5)*.86, sw=.75+.5*h2(vec2(sd,14.)), y0=5.5, y1=min(top-1.,y0+7.+12.*h2(vec2(sd,15.))); vec2 sp=vec2((w.x-ox)/sw,(w.y-y0)/(y1-y0)); float sg=sgn*bx(-1.,1.,sp.x,.04)*bx(0.,1.,sp.y,.01);
         float hu=h2(vec2(sd,16.)); vec3 nc=hu<.22?vec3(1.,.10,.12):hu<.4?vec3(1.,.75,.1):hu<.58?vec3(.08,.65,1.):hu<.74?vec3(1.,.2,.6):hu<.88?vec3(.15,.9,.4):vec3(1.); vec2 gp=vec2(sp.x*1.6,(w.y-y0)/sw*1.05); vec2 gi=floor(gp*vec2(2.5,3.)); float gl=step(.46,h2(gi+sd))*step(abs(sp.x),.72)*step(.22,fract(gp.y*.62)); vec3 base=hu>.5?nc*.55:vec3(.9); vec3 ink=hu>.5?vec3(1.):nc; vec3 sc3=mix(base,ink,mix(.4,gl,fade)); C=mix(C,sc3*.35,sg); E=mix(E,sc3*(.28+uLit*1.35),sg); }
     }
     diffuseColor.rgb=max(C,vec3(0.));`)
-    .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=E;');
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=clamp(gR,.06,1.);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=gM;')
+    .replace('#include <normal_fragment_maps>', `
+#if GSQ>0
+    if(gF>.02) normal=gsBump(-vViewPosition,normal,gH*gF,1.);
+#endif
+    normal=normalize(normal+(viewMatrix*vec4(gJ,0.)).xyz);`)
+    .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=E;')
+    .replace('#include <aomap_fragment>', 'reflectedLight.indirectSpecular*=(1.-gG)*mix(.45,1.,gM);'); // cam yansıması yukarıda net gökten alınır
+  cloudShade(s);
 }, 'city');
 
 /* ---------- bina geometrileri ---------- */
